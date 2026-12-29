@@ -369,6 +369,8 @@ button:hover { background: #b4fbff; transform: translate(-1px,-1px); }
 .overlay-actions { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }
 #nextButton { background: #ffb347; box-shadow: 5px 5px 0 #805d29; }
 #nextButton[hidden] { display: none; }
+#playAgainButton { background: #4ef2c3; color: #051614; box-shadow: 5px 5px 0 #267861; }
+#playAgainButton[hidden] { display: none; }
 
 footer { padding-top: 13px; color: var(--muted); font-size: 11px; letter-spacing: .08em; }
 footer b { color: #fff; }

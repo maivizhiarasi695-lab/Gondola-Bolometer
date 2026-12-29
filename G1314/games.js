@@ -6,6 +6,7 @@
   const overlay = document.getElementById("overlay");
   const startButton = document.getElementById("startButton");
   const nextButton = document.getElementById("nextButton");
+  const playAgainButton = document.getElementById("playAgainButton");
   const overlayTitle = document.getElementById("overlayTitle");
   const overlayText = document.getElementById("overlayText");
   const overlayChecklist = document.getElementById("overlayChecklist");
@@ -49,6 +50,11 @@
   }
   let running = false;
   let completed = false;
+  let flowState = "opening";
+  let rafId = null;
+  let loopRunning = false;
+  let loopStartCount = 0;
+  let frameCount = 0;
   let activations = 0;
   let mapped = 0;
   let lastTime = 0;
@@ -559,6 +565,8 @@
     setCueBadge("idle", null, 0);
     updateMuteButton();
     startButton.dataset.action = "start";
+    if (nextButton) nextButton.hidden = true;
+    if (playAgainButton) playAgainButton.hidden = true;
     updateHazardBanner();
     updateHud();
   }
@@ -698,11 +706,12 @@
     };
   }
 
-  function showOutcome(type, title, reason, checks, buttonLabel, showNext) {
+  function showOutcome(type, title, reason, checks, buttonLabel, showNext, options = {}) {
     if (outcomeLocked) return false;
     outcomeLocked = true;
     running = false;
     completed = type === "stage_clear" || type === "final_victory";
+    flowState = type === "final_victory" ? "victory" : type === "stage_clear" ? "stage_clear" : "loss";
     resultsShownCount += 1;
     outcome = {
       type,
@@ -722,8 +731,9 @@
     overlayText.textContent = reason;
     renderChecklist(checks);
     startButton.textContent = buttonLabel;
-    startButton.dataset.action = "retry";
+    startButton.dataset.action = options.primaryAction || "retry";
     nextButton.hidden = !showNext;
+    if (playAgainButton) playAgainButton.hidden = !options.showPlayAgain;
     overlay.classList.remove("hidden");
     return true;
   }
@@ -732,7 +742,10 @@
     if (outcomeLocked || finishTimer !== null) return false;
     const cfg = getConfig();
     const evaluation = evaluateVictory(cfg.id);
-    return showOutcome("failure", title, exactReason, evaluation.checks, cfg.retryButtonLabel, false);
+    return showOutcome("failure", title, exactReason, evaluation.checks, cfg.retryButtonLabel, false, {
+      primaryAction: "retry",
+      showPlayAgain: cfg.id === 2
+    });
   }
 
   function updateHud() {
@@ -777,15 +790,22 @@
   }
 
   function startGame() {
-    resetWorld();
+    resetWorld(1);
+    keys.clear();
+    lastTime = 0;
     running = true;
+    flowState = "playing";
     overlay.classList.add("hidden");
+    startLoop();
     canvas.focus();
   }
 
   function startLevel2() {
     resetWorld(2);
+    keys.clear();
+    lastTime = 0;
     running = true;
+    flowState = "playing";
     starterComplete = true;
     level2Lane = null;
     level2LaneLock = false;
@@ -793,6 +813,27 @@
     starterHint.classList.add("hidden");
     overlay.classList.add("hidden");
     nextButton.hidden = true;
+    if (playAgainButton) playAgainButton.hidden = true;
+    startLoop();
+    canvas.focus();
+  }
+
+  function playAgain() {
+    resetWorld(1);
+    keys.clear();
+    lastTime = 0;
+    starterComplete = false;
+    starterHint.classList.remove("hidden");
+    overlayTitle.textContent = "Map the hidden heat.";
+    overlayText.textContent = "Use A/D or arrows to move, Space to jump, and aim the radiant sensor with the mouse. Click or press F to activate a cable sheave. Every third activation reverses adjacent conveyors. Map all four sources to win; press R at any time for a clean retry.";
+    startButton.textContent = "START SURVEY";
+    startButton.dataset.action = "start";
+    running = true;
+    flowState = "playing";
+    overlay.classList.add("hidden");
+    nextButton.hidden = true;
+    if (playAgainButton) playAgainButton.hidden = true;
+    startLoop();
     canvas.focus();
   }
 
@@ -808,7 +849,8 @@
         `Victory denied: ${evaluation.reason}`,
         evaluation.checks,
         cfg.retryButtonLabel,
-        false
+        false,
+        { primaryAction: "retry", showPlayAgain: cfg.id === 2 }
       );
       return;
     }
@@ -821,8 +863,9 @@
         "CHAMBER MAP COMPLETE",
         `${evaluation.reason} Next brief — Dual Targets: map hidden heat sources across split lanes while every third activation reverses adjacent conveyor directions under tighter ${getConfig(2).timeLimitSeconds}s timing.`,
         evaluation.checks,
-        "RUN SURVEY AGAIN",
-        true
+        "RETRY LEVEL 1",
+        true,
+        { primaryAction: "retry", showPlayAgain: false }
       );
       return;
     }
@@ -834,23 +877,30 @@
       "FINAL VICTORY · BOTH STAGES CLEARED",
       `${evaluation.reason} (${hazard.cycleCount} surge cycle${hazard.cycleCount === 1 ? "" : "s"}, ${hazard.blockedAttempts} jammed).`,
       evaluation.checks,
-      "RUN LEVEL 2 AGAIN",
-      false
+      "PLAY AGAIN",
+      false,
+      { primaryAction: "play-again", showPlayAgain: false }
     );
   }
 
   function retryGame() {
     const reason = missionReason();
     resetWorld(currentLevel);
+    lastTime = 0;
     if (currentLevel === 2) {
       starterComplete = true;
       mechanisms.forEach((mechanism) => { mechanism.active = true; });
       starterHint.classList.add("hidden");
+    } else {
+      starterComplete = false;
+      starterHint.classList.remove("hidden");
     }
     running = true;
+    flowState = "playing";
     overlayTitle.textContent = "SURVEY RESTARTED";
     overlayText.textContent = `${reason} The opening arrangement has been restored.`;
     overlay.classList.add("hidden");
+    startLoop();
     canvas.focus();
   }
 
@@ -911,12 +961,24 @@
 
   window.G1314 = {
     resetWorld,
+    startGame,
     startLevel2,
+    retryGame,
+    playAgain,
     openingArrangement,
     arrangementMatchesOpening,
     getLevelConfig: cloneLevelConfig,
     getVictoryCheck: evaluateVictory,
     getOutcome: () => outcome ? { ...outcome, checks: outcome.checks.map((check) => ({ ...check })) } : null,
+    getFlowState: () => flowState,
+    isTutorialVisible: () => !starterHint.classList.contains("hidden"),
+    getLoopStats: () => ({
+      loopRunning,
+      loopStartCount,
+      frameCount,
+      hasPendingRaf: rafId !== null,
+      hasPendingFinishTimer: finishTimer !== null
+    }),
     getStageProgress: () => ({
       ...stageProgress,
       reversalCount,
@@ -1917,11 +1979,22 @@
   }
 
   function frame(time) {
-    const dt = lastTime ? time - lastTime : 16.667;
+    rafId = null;
+    frameCount += 1;
+    const dt = lastTime ? Math.min(time - lastTime, 100) : 16.667;
     lastTime = time;
     update(dt);
     draw();
-    requestAnimationFrame(frame);
+    rafId = requestAnimationFrame(frame);
+  }
+
+  function startLoop() {
+    if (loopRunning) return false;
+    loopRunning = true;
+    loopStartCount += 1;
+    lastTime = 0;
+    rafId = requestAnimationFrame(frame);
+    return true;
   }
 
   window.addEventListener("keydown", (event) => {
@@ -1960,9 +2033,20 @@
       toggleMute();
     });
   }
+  if (playAgainButton) {
+    playAgainButton.addEventListener("click", () => {
+      unlockAudio();
+      playAgain();
+    });
+  }
   startButton.addEventListener("click", () => {
     unlockAudio();
-    if (completed || (!running && startButton.dataset.action === "retry")) {
+    const action = startButton.dataset.action;
+    if (action === "play-again") {
+      playAgain();
+      return;
+    }
+    if (action === "retry" || completed) {
       retryGame();
       return;
     }
@@ -1973,6 +2057,6 @@
     startLevel2();
   });
 
-  resetWorld();
-  requestAnimationFrame(frame);
+  resetWorld(1);
+  startLoop();
 })();

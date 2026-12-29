@@ -140,3 +140,23 @@ Verified via automated Node VM simulation with a `MockAudioContext` (`verify_aud
 3. Confirmed distinct waveforms/contours/note counts for `valid` (`triangle`, rising 2-note), `warning` (`square`, stepping-down 2-blip), `invalid` (`sawtooth`, descending 1-note), and `completion` (3-note Stage 1 / 4-note Final Victory).
 4. **Full muted two-stage run**: toggled mute via `#muteButton` (`aria-pressed="true"`, `MUTED`), reset and completed both Stage 1 and Stage 2 while triggering `invalid`, `valid`, `warning`, and `completion` — **0 oscillators played** while all 4 visual cue equivalents fired cleanly (`✓ LOCK CHIME`, `▲ WARN TONE`, `✕ ERR BUZZ`, `★ FINAL CHORD`).
 5. Verified `M` shortcut toggles mute back off and updates `localStorage`.
+
+## Complete Level Flow & Loop Safety
+
+Connected end-to-end progression preserving the rotating cable-sheave bolometer mechanic across both distinct playable stages:
+
+- **Opening** (`flowState = "opening"`): Level 1 tutorial overlay (`START SURVEY`), `#starterHint` visible, `#nextButton` and `#playAgainButton` hidden.
+- **Level 1** (`flowState = "playing"`): calm chamber survey with keyboard (`A`/`D`, `Space`, `Arrow*`, `F`, `M`, `R`) and mouse input.
+  - **Loss**: `RETRY SURVEY` resets Level 1 and restores the tutorial.
+  - **Stage clear**: `RETRY LEVEL 1` resets Level 1 + tutorial; `NEXT: DUAL TARGETS` advances to Level 2 while keeping `stageProgress.level1Cleared = true`.
+- **Level 2** (`flowState = "playing"`): split-lane dark-chamber dual targets with timed surge hazard, 3rd-activation conveyor reversal, and `36s` / `9`-activation limits.
+  - **Loss**: `RETRY LEVEL 2` resets Level 2 only (preserving `stageProgress.level1Cleared`); `PLAY AGAIN` (`#playAgainButton`) resets the full run to Level 1 with the tutorial restored.
+  - **Final victory**: `PLAY AGAIN` (`#startButton[data-action="play-again"]`) restores Level 1 and the tutorial (`#starterHint` visible, `stageProgress` cleared).
+- **Single-loop guard**: `startLoop()` ensures only one `requestAnimationFrame` loop ever runs (`loopStartCount === 1`, `pendingRafs === 1`) and `frame()` clamps `dt <= 100ms`.
+
+### Level Flow Verification
+
+Verified via automated Node VM simulation (`verify_flow.mjs`, plus `verify_audio.mjs`, `verify_motion.mjs`, `verify_goal.mjs`, and `verify_tuning.mjs`, 2026-12-29):
+
+1. Exercised full path `opening → START → Level 1 (keyboard movement/grid/F + mouse) → loss → RETRY SURVEY → win → NEXT → Level 2 → loss → RETRY LEVEL 2 (preserves Stage 1) → KeyR instant restart → Final Victory → PLAY AGAIN (restores Level 1 + tutorial)`.
+2. Repeated 3 additional full cycles mixing Level 2 losses (`#playAgainButton`) and victories (`#startButton`) across `6,921` simulated frames — confirmed `loopStartCount === 1` and `pendingRafs === 1` on every single transition.
