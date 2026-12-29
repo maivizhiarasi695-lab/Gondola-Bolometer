@@ -35,6 +35,7 @@
   let starterComplete = false;
   let heatLevel = 0;
   let marker = null;
+  let activationInputHeld = false;
   const resetMechanismValues = [
     { x: 365, y: 365, r: 18, mapped: false, active: true, state: "idle", resetState: "idle", linked: [1], shape: "sheave" },
     { x: 613, y: 305, r: 18, mapped: false, active: false, state: "idle", resetState: "idle", linked: [2], shape: "bolometer" },
@@ -65,6 +66,7 @@
     starterComplete = false;
     heatLevel = 0;
     marker = null;
+    activationInputHeld = false;
     heatReading.textContent = "HEAT --";
     aim = { x: 620, y: 220 };
     starterHint.classList.remove("hidden");
@@ -134,7 +136,12 @@
     openingArrangement,
     arrangementMatchesOpening,
     getHeatLevel: () => heatLevel,
-    getMarker: () => marker ? { ...marker } : null
+    getMarker: () => marker ? { ...marker } : null,
+    getActivationState: () => ({
+      activations,
+      mapped,
+      mechanisms: mechanisms.map(({ x, y, r, mapped: isMapped, active, state }) => ({ x, y, r, mapped: isMapped, active, state }))
+    })
   };
 
   function reverseAdjacentConveyors(index) {
@@ -172,28 +179,22 @@
     return marker.verified;
   }
 
-  function activateSensor() {
-    if (!running) return;
-    placeMarker();
-    const dx = aim.x - (player.x + player.w / 2);
-    const dy = aim.y - (player.y + player.h / 2);
-    const length = Math.hypot(dx, dy) || 1;
-    const ux = dx / length;
-    const uy = dy / length;
-    let hit = null;
-    let nearest = Infinity;
+  function mechanismHitBySensor() {
+    const hit = mechanisms.findIndex((mechanism) =>
+      mechanism.active &&
+      aim.x >= mechanism.x - mechanism.r &&
+      aim.x <= mechanism.x + mechanism.r &&
+      aim.y >= mechanism.y - mechanism.r &&
+      aim.y <= mechanism.y + mechanism.r
+    );
+    return hit === -1 ? null : hit;
+  }
 
-    mechanisms.forEach((mechanism, index) => {
-      if (!mechanism.active) return;
-      const mx = mechanism.x - (player.x + player.w / 2);
-      const my = mechanism.y - (player.y + player.h / 2);
-      const projection = mx * ux + my * uy;
-      const perpendicular = Math.abs(mx * uy - my * ux);
-      if (projection > 0 && projection < 470 && perpendicular < mechanism.r + 8 && projection < nearest) {
-        nearest = projection;
-        hit = index;
-      }
-    });
+  function activateSensor() {
+    if (!running || activationInputHeld) return;
+    activationInputHeld = true;
+    placeMarker();
+    const hit = mechanismHitBySensor();
 
     activations += 1;
     sensorFlash = 12;
@@ -226,6 +227,10 @@
     if (mapped === mechanisms.length) {
       setTimeout(finishGame, 650);
     }
+  }
+
+  function releaseSensorActivation() {
+    activationInputHeld = false;
   }
 
   function moveSensorAim(direction) {
@@ -504,8 +509,14 @@
     if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.code) && running) moveSensorAim(event.code);
     if (event.code === "KeyF" && !event.repeat) activateSensor();
   });
-  window.addEventListener("keyup", (event) => keys.delete(event.code));
-  window.addEventListener("blur", () => keys.clear());
+  window.addEventListener("keyup", (event) => {
+    keys.delete(event.code);
+    if (event.code === "KeyF") releaseSensorActivation();
+  });
+  window.addEventListener("blur", () => {
+    keys.clear();
+    releaseSensorActivation();
+  });
   canvas.addEventListener("pointermove", (event) => {
     aim = pointerToCanvas(event);
   });
@@ -513,6 +524,9 @@
     aim = pointerToCanvas(event);
     activateSensor();
   });
+  canvas.addEventListener("pointerup", releaseSensorActivation);
+  canvas.addEventListener("pointercancel", releaseSensorActivation);
+  canvas.addEventListener("pointerleave", releaseSensorActivation);
   startButton.addEventListener("click", startGame);
 
   resetWorld();
