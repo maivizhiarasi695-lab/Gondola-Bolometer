@@ -126,6 +126,20 @@
     overlay.classList.remove("hidden");
   }
 
+  function retryGame() {
+    const reason = missionReason();
+    resetWorld();
+    running = true;
+    overlayTitle.textContent = "SURVEY RESTARTED";
+    overlayText.textContent = `${reason} The opening arrangement has been restored.`;
+    overlay.classList.add("hidden");
+    canvas.focus();
+  }
+
+  function retryReason() {
+    return missionReason();
+  }
+
   function openingArrangement() {
     return {
       player: { x: 78, y: 406, w: 28, h: 38, vx: 0, vy: 0, grounded: false, facing: 1 },
@@ -157,11 +171,19 @@
   }
 
   window.G1314 = {
+    resetWorld,
     openingArrangement,
     arrangementMatchesOpening,
     getHeatLevel: () => heatLevel,
     getMarker: () => marker ? { ...marker } : null,
     getHud: hudSnapshot,
+    getWorld: () => ({
+      player: { ...player },
+      platforms: platforms.map((platform) => ({ ...platform })),
+      mechanisms: mechanisms.map((mechanism) => ({ ...mechanism, linked: [...mechanism.linked] })),
+      aim: { ...aim }
+    }),
+    getRetryReason: retryReason,
     getActivationState: () => ({
       activations,
       mapped,
@@ -249,9 +271,23 @@
       shake = 10;
     }
     updateHud();
+    if (activations >= 12 && mapped < mechanisms.length) {
+      running = false;
+      overlayTitle.textContent = "SURVEY LIMIT REACHED";
+      overlayText.textContent = "Failure: twelve activations were used before all four hidden heat sources were verified. Press R or Retry to restore the opening arrangement.";
+      startButton.textContent = "RETRY SURVEY";
+      overlay.classList.remove("hidden");
+      return;
+    }
     if (mapped === mechanisms.length) {
       setTimeout(finishGame, 650);
     }
+  }
+
+  function missionReason() {
+    if (mapped === mechanisms.length) return "Mission complete: all four hidden heat sources were verified.";
+    if (activations >= 12) return "Survey halted: twelve activations used before all sources were verified.";
+    return "Survey reset: the chamber survey restarted from its opening arrangement.";
   }
 
   function releaseSensorActivation() {
@@ -539,6 +575,7 @@
     if (event.code === "Space" && player && player.grounded && running) player.vy = -10.5;
     if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.code) && running) moveSensorAim(event.code);
     if (event.code === "KeyF" && !event.repeat) activateSensor();
+    if (event.code === "KeyR" && !event.repeat) retryGame();
   });
   window.addEventListener("keyup", (event) => {
     keys.delete(event.code);
@@ -558,7 +595,13 @@
   canvas.addEventListener("pointerup", releaseSensorActivation);
   canvas.addEventListener("pointercancel", releaseSensorActivation);
   canvas.addEventListener("pointerleave", releaseSensorActivation);
-  startButton.addEventListener("click", startGame);
+  startButton.addEventListener("click", () => {
+    if (completed || !running && startButton.textContent === "RETRY SURVEY") {
+      retryGame();
+      return;
+    }
+    startGame();
+  });
 
   resetWorld();
   requestAnimationFrame(frame);
