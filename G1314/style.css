@@ -247,6 +247,33 @@ canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
   text-align: center;
 }
 .panel p:not(.eyebrow) { color: #b8ccd5; line-height: 1.55; margin: 16px 0 24px; }
+.overlay-checklist {
+  list-style: none;
+  margin: -10px auto 20px;
+  padding: 10px 14px;
+  max-width: 480px;
+  text-align: left;
+  border: 1px solid #355261;
+  background: rgba(6, 15, 22, .72);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.overlay-checklist[hidden] { display: none; }
+.overlay-checklist li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px 0;
+  border-bottom: 1px solid rgba(91, 126, 141, .2);
+}
+.overlay-checklist li:last-child { border-bottom: 0; }
+.overlay-checklist li.pass { color: #7af5d0; }
+.overlay-checklist li.fail { color: #ff8b80; }
+.overlay-checklist .check-badge {
+  font-weight: 800;
+  letter-spacing: .06em;
+  white-space: nowrap;
+}
 button {
   border: 0;
   padding: 13px 28px;

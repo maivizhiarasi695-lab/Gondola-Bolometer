@@ -74,3 +74,28 @@ Verified via automated simulation against `G1314/games.js` (2026-12-29):
 5. **Tuned failure limits & restart**: verified `36s` timeout (`TIMING WINDOW CLOSED`, `RETRY LEVEL 2`), `9`-activation limit (`SURVEY LIMIT REACHED`, `RETRY LEVEL 2`), and mid-hazard `R` restart restoration (`arrangementMatchesOpening(2) === true`).
 
 Note: Live Chrome DevTools connection was unavailable (`DevToolsActivePort` not found), so hazard, tuning, and input verification ran against the real `G1314/games.js` script in a Node VM harness.
+
+## Final Victory Check (Both Stages)
+
+`evaluateVictory()` in `G1314/games.js` enforces every mandatory condition before declaring `FINAL VICTORY · BOTH STAGES CLEARED`:
+
+1. Stage 1 (Level 1) cleared (`stageProgress.level1Cleared === true`).
+2. All `4` dark-chamber heat sources mapped (`4 / 4`).
+3. Both split lanes mapped (`LEFT 2/2`, `RIGHT 2/2`).
+4. Every 3rd-activation conveyor direction reversal engaged (`reversalCount >= 1`).
+5. Activations within the level limit (`<= 9` on Level 2, `<= 12` on Level 1).
+6. Completed inside the `36s` timing window (`elapsedSeconds < 36`).
+7. Final lock verified outside an active surge blackout (`hazard.phase !== "active"`).
+
+On failure or victory, the overlay renders `#overlayChecklist` (`PASS` / `MISS`), states the exact failure reason (including unmapped source coordinates and lanes on near wins), and locks `outcomeLocked` / `resultsShownCount` so only one result can ever appear per run. Retrying Level 2 preserves `stageProgress.level1Cleared` while restoring Level 2's opening state.
+
+### Final Victory Verification
+
+Verified via automated Node VM simulation against `G1314/games.js` (`verify_goal.mjs` and `verify_tuning.mjs`, 2026-12-29):
+
+1. **Level 2 without Stage 1**: rejected with `VICTORY CONDITIONS NOT MET`, exact reason `Stage 1 incomplete`, `stage1Cleared` marked `MISS`, `resultsShownCount === 1`.
+2. **Stage 1 clear + Level 2 brief**: `CHAMBER MAP COMPLETE` displays the Dual Targets brief, `stageProgress.level1Cleared === true`, clicks during the `650ms` `finishTimer` delay are ignored, `resultsShownCount === 1`.
+3. **Near win A (`3 / 4` sources, activation limit)**: `SURVEY LIMIT REACHED` at `9 / 9` explicitly reports `RIGHT (795, 320)` unmapped; extra clicks and timeout leave `resultsShownCount === 1`.
+4. **Near win B (`3 / 4` sources, `36s` limit)**: `TIMING WINDOW CLOSED` explicitly reports `36s limit` and `RIGHT (795, 320)` unmapped; extra clicks leave `resultsShownCount === 1`.
+5. **Valid clear (both stages)**: 5-step route with spam clicks during the `650ms` delay produces `FINAL VICTORY · BOTH STAGES CLEARED`, all 7 mandatory conditions `PASS`, `activations === 5`, `resultsShownCount === 1`; post-victory clicks/time still leave `resultsShownCount === 1`.
+6. **Retry after victory**: `RUN LEVEL 2 AGAIN` restores Level 2 opening state (`arrangementMatchesOpening(2) === true`, `resultsShownCount === 0`, checklist hidden, `level1Cleared === true`) and replays cleanly to a single result.

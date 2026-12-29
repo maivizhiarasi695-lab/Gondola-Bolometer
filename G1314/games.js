@@ -8,6 +8,7 @@
   const nextButton = document.getElementById("nextButton");
   const overlayTitle = document.getElementById("overlayTitle");
   const overlayText = document.getElementById("overlayText");
+  const overlayChecklist = document.getElementById("overlayChecklist");
   const sourceCount = document.getElementById("sourceCount");
   const activationCount = document.getElementById("activationCount");
   const windValue = document.getElementById("windValue");
@@ -52,6 +53,17 @@
   let conveyorScroll = 0;
   let finishTimer = null;
   let toast = null;
+  let outcomeLocked = false;
+  let outcome = null;
+  let resultsShownCount = 0;
+  let reversalCount = 0;
+  let cableSwayFalls = 0;
+  const stageProgress = {
+    level1Cleared: false,
+    level2Cleared: false,
+    level1Summary: null,
+    level2Summary: null
+  };
   const resetMechanismValues = [
     { x: 365, y: 365, r: 18, mapped: false, active: true, state: "idle", resetState: "idle", linked: [1], shape: "sheave" },
     { x: 613, y: 305, r: 18, mapped: false, active: false, state: "idle", resetState: "idle", linked: [2], shape: "bolometer" },
@@ -282,6 +294,20 @@
     activations = 0;
     mapped = 0;
     completed = false;
+    outcomeLocked = false;
+    outcome = null;
+    resultsShownCount = 0;
+    reversalCount = 0;
+    cableSwayFalls = 0;
+    if (currentLevel === 1) {
+      stageProgress.level1Cleared = false;
+      stageProgress.level2Cleared = false;
+      stageProgress.level1Summary = null;
+      stageProgress.level2Summary = null;
+    } else {
+      stageProgress.level2Cleared = false;
+      stageProgress.level2Summary = null;
+    }
     sensorFlash = 0;
     shake = 0;
     windPhase = 0;
@@ -305,9 +331,182 @@
     } else {
       starterHint.classList.remove("hidden");
     }
+    hideChecklist();
     startButton.dataset.action = "start";
     updateHazardBanner();
     updateHud();
+  }
+
+  function hideChecklist() {
+    if (!overlayChecklist) return;
+    overlayChecklist.hidden = true;
+    overlayChecklist.textContent = "";
+  }
+
+  function renderChecklist(checks) {
+    if (!overlayChecklist) return;
+    overlayChecklist.textContent = "";
+    if (!checks || !checks.length) {
+      overlayChecklist.hidden = true;
+      return;
+    }
+    checks.forEach((item) => {
+      const li = document.createElement("li");
+      li.className = item.passed ? "pass" : "fail";
+      const label = document.createElement("span");
+      label.textContent = item.label;
+      const badge = document.createElement("span");
+      badge.className = "check-badge";
+      badge.textContent = item.passed ? "PASS" : "MISS";
+      li.appendChild(label);
+      li.appendChild(badge);
+      overlayChecklist.appendChild(li);
+    });
+    overlayChecklist.hidden = false;
+  }
+
+  function unmappedSourceSummary() {
+    const missing = mechanisms.filter((mechanism) => !mechanism.mapped);
+    if (!missing.length) return "none";
+    const cfg = getConfig();
+    return missing.map((mechanism) => {
+      if (cfg.splitLanes) {
+        const lane = mechanism.x < W / 2 ? "LEFT" : "RIGHT";
+        return `${lane} (${mechanism.x}, ${mechanism.y})`;
+      }
+      return `(${mechanism.x}, ${mechanism.y})`;
+    }).join(", ");
+  }
+
+  function evaluateVictory(level = currentLevel) {
+    const cfg = getConfig(level);
+    const totalSources = mechanisms.length;
+    const missingCount = totalSources - mapped;
+    const leftTotal = mechanisms.filter((m) => m.x < W / 2).length;
+    const leftMapped = mechanisms.filter((m) => m.x < W / 2 && m.mapped).length;
+    const rightTotal = mechanisms.filter((m) => m.x >= W / 2).length;
+    const rightMapped = mechanisms.filter((m) => m.x >= W / 2 && m.mapped).length;
+
+    const checks = [];
+    if (cfg.id === 2) {
+      checks.push({
+        id: "stage1Cleared",
+        label: "Stage 1 (dark chamber) cleared",
+        passed: stageProgress.level1Cleared,
+        detail: stageProgress.level1Cleared
+          ? "Stage 1 completed."
+          : "Stage 1 incomplete: clear Level 1 before claiming the final two-stage victory."
+      });
+    }
+    checks.push({
+      id: "allSourcesMapped",
+      label: `All ${totalSources} heat sources mapped (${mapped} / ${totalSources})`,
+      passed: mapped === totalSources,
+      detail: mapped === totalSources
+        ? "All chamber heat sources verified."
+        : `${missingCount} heat source${missingCount === 1 ? "" : "s"} remained unmapped: ${unmappedSourceSummary()}.`
+    });
+    if (cfg.splitLanes) {
+      checks.push({
+        id: "bothLanesMapped",
+        label: `Both split lanes mapped (L ${leftMapped}/${leftTotal}, R ${rightMapped}/${rightTotal})`,
+        passed: leftMapped === leftTotal && rightMapped === rightTotal,
+        detail: leftMapped === leftTotal && rightMapped === rightTotal
+          ? "Both split lanes completed."
+          : `Split-lane target incomplete (LEFT ${leftMapped}/${leftTotal}, RIGHT ${rightMapped}/${rightTotal}).`
+      });
+      checks.push({
+        id: "reversalTriggered",
+        label: `Every ${cfg.reverseEvery}rd activation reversal engaged (${reversalCount})`,
+        passed: reversalCount >= 1,
+        detail: reversalCount >= 1
+          ? `Conveyor reversal triggered ${reversalCount} time${reversalCount === 1 ? "" : "s"}.`
+          : `No 3rd-activation conveyor reversal triggered (0 / 1 required).`
+      });
+    }
+    checks.push({
+      id: "withinActivationLimit",
+      label: `Within ${cfg.maxActivations}-activation limit (${activations} / ${cfg.maxActivations})`,
+      passed: activations <= cfg.maxActivations,
+      detail: activations <= cfg.maxActivations
+        ? "Activation count within limit."
+        : `Activation limit exceeded (${activations} / ${cfg.maxActivations}).`
+    });
+    if (cfg.timeLimitSeconds !== null) {
+      checks.push({
+        id: "withinTimeLimit",
+        label: `Within ${cfg.timeLimitSeconds}s timing window (${elapsedSeconds}s / ${cfg.timeLimitSeconds}s)`,
+        passed: elapsedSeconds < cfg.timeLimitSeconds,
+        detail: elapsedSeconds < cfg.timeLimitSeconds
+          ? "Finished inside the timing window."
+          : `Timing window closed (${elapsedSeconds}s >= ${cfg.timeLimitSeconds}s limit).`
+      });
+    }
+    if (cfg.hazard) {
+      checks.push({
+        id: "clearOfActiveSurge",
+        label: "Final lock outside active surge blackout",
+        passed: hazard.phase !== "active",
+        detail: hazard.phase !== "active"
+          ? `Cleared during ${hazard.phase} window.`
+          : "Sensor jammed: final lock attempted during active surge interval."
+      });
+    }
+
+    const failedChecks = checks.filter((check) => !check.passed);
+    const passed = failedChecks.length === 0;
+    const isFinalVictory = cfg.id === 2 && passed;
+    const reason = passed
+      ? isFinalVictory
+        ? `Both tramway stages cleared in ${activations} / ${cfg.maxActivations} activations (${elapsedSeconds}s / ${cfg.timeLimitSeconds}s, ${reversalCount} conveyor reversal${reversalCount === 1 ? "" : "s"}).`
+        : `All ${totalSources} hidden heat sources mapped in ${activations} activations while avoiding crosswind cable sway.`
+      : failedChecks.map((check) => check.detail).join(" ");
+
+    return {
+      passed,
+      level: cfg.id,
+      isFinalVictory,
+      checks,
+      failedChecks,
+      reason
+    };
+  }
+
+  function showOutcome(type, title, reason, checks, buttonLabel, showNext) {
+    if (outcomeLocked) return false;
+    outcomeLocked = true;
+    running = false;
+    completed = type === "stage_clear" || type === "final_victory";
+    resultsShownCount += 1;
+    outcome = {
+      type,
+      title,
+      reason,
+      level: currentLevel,
+      checks: checks.map((check) => ({ ...check })),
+      resultCount: resultsShownCount,
+      elapsedSeconds,
+      activations,
+      mapped
+    };
+    elapsedTime.textContent = getConfig().timeLimitSeconds !== null
+      ? `${formatElapsed(elapsedSeconds)} / ${formatElapsed(getConfig().timeLimitSeconds)}`
+      : formatElapsed(elapsedSeconds);
+    overlayTitle.textContent = title;
+    overlayText.textContent = reason;
+    renderChecklist(checks);
+    startButton.textContent = buttonLabel;
+    startButton.dataset.action = "retry";
+    nextButton.hidden = !showNext;
+    overlay.classList.remove("hidden");
+    return true;
+  }
+
+  function failLevel(title, exactReason) {
+    if (outcomeLocked || finishTimer !== null) return false;
+    const cfg = getConfig();
+    const evaluation = evaluateVictory(cfg.id);
+    return showOutcome("failure", title, exactReason, evaluation.checks, cfg.retryButtonLabel, false);
   }
 
   function updateHud() {
@@ -372,21 +571,44 @@
   }
 
   function finishGame() {
-    const cfg = getConfig();
     finishTimer = null;
-    running = false;
-    completed = true;
-    elapsedTime.textContent = cfg.timeLimitSeconds !== null
-      ? `${formatElapsed(elapsedSeconds)} / ${formatElapsed(cfg.timeLimitSeconds)}`
-      : formatElapsed(elapsedSeconds);
-    overlayTitle.textContent = cfg.id === 1 ? "CHAMBER MAP COMPLETE" : "DUAL-TARGET MAP COMPLETE";
-    overlayText.textContent = cfg.id === 1
-      ? `All hidden heat sources were mapped in ${activations} activations. The tramway remains stable despite the crosswind.`
-      : `Both split-lane targets were mapped in ${activations} / ${cfg.maxActivations} activations (${hazard.cycleCount} surge cycle${hazard.cycleCount === 1 ? "" : "s"}, ${hazard.blockedAttempts} jammed) before the ${cfg.timeLimitSeconds}s window closed.`;
-    startButton.textContent = "RUN SURVEY AGAIN";
-    startButton.dataset.action = "retry";
-    nextButton.hidden = cfg.id !== 1;
-    overlay.classList.remove("hidden");
+    if (outcomeLocked) return;
+    const cfg = getConfig();
+    const evaluation = evaluateVictory(cfg.id);
+    if (!evaluation.passed) {
+      showOutcome(
+        "failure",
+        "VICTORY CONDITIONS NOT MET",
+        `Victory denied: ${evaluation.reason}`,
+        evaluation.checks,
+        cfg.retryButtonLabel,
+        false
+      );
+      return;
+    }
+    if (cfg.id === 1) {
+      stageProgress.level1Cleared = true;
+      stageProgress.level1Summary = { activations, elapsedSeconds, cableSwayFalls };
+      showOutcome(
+        "stage_clear",
+        "CHAMBER MAP COMPLETE",
+        `${evaluation.reason} Next brief — Dual Targets: map hidden heat sources across split lanes while every third activation reverses adjacent conveyor directions under tighter ${getConfig(2).timeLimitSeconds}s timing.`,
+        evaluation.checks,
+        "RUN SURVEY AGAIN",
+        true
+      );
+      return;
+    }
+    stageProgress.level2Cleared = true;
+    stageProgress.level2Summary = { activations, elapsedSeconds, reversalCount, blockedAttempts: hazard.blockedAttempts, cableSwayFalls };
+    showOutcome(
+      "final_victory",
+      "FINAL VICTORY · BOTH STAGES CLEARED",
+      `${evaluation.reason} (${hazard.cycleCount} surge cycle${hazard.cycleCount === 1 ? "" : "s"}, ${hazard.blockedAttempts} jammed).`,
+      evaluation.checks,
+      "RUN LEVEL 2 AGAIN",
+      false
+    );
   }
 
   function retryGame() {
@@ -465,6 +687,14 @@
     openingArrangement,
     arrangementMatchesOpening,
     getLevelConfig: cloneLevelConfig,
+    getVictoryCheck: evaluateVictory,
+    getOutcome: () => outcome ? { ...outcome, checks: outcome.checks.map((check) => ({ ...check })) } : null,
+    getStageProgress: () => ({
+      ...stageProgress,
+      reversalCount,
+      cableSwayFalls,
+      resultsShownCount
+    }),
     getHeatLevel: () => heatLevel,
     getMarker: () => marker ? { ...marker } : null,
     getHud: hudSnapshot,
@@ -573,7 +803,7 @@
   }
 
   function activateSensor() {
-    if (!running || activationInputHeld) return;
+    if (!running || outcomeLocked || finishTimer !== null || activationInputHeld) return;
     activationInputHeld = true;
     placeMarker();
     const hit = mechanismHitBySensor();
@@ -646,6 +876,7 @@
     const cfg = getConfig();
     if (starterComplete && activations % cfg.reverseEvery === 0) {
       reverseAdjacentConveyors((activations / cfg.reverseEvery - 1) % mechanisms.length);
+      reversalCount += 1;
       if (cfg.splitLanes) switchLevel2Lane();
       shake = 10;
       const reversalNote = cfg.splitLanes && level2Lane
@@ -655,27 +886,32 @@
     }
 
     updateHud();
-    if (activations >= cfg.maxActivations && mapped < mechanisms.length) {
-      running = false;
-      overlayTitle.textContent = "SURVEY LIMIT REACHED";
-      overlayText.textContent = cfg.splitLanes
-        ? `Failure: ${cfg.maxActivations} activations were used before both split-lane targets were verified. Press R or Retry to restore Level ${cfg.id}.`
-        : `Failure: ${cfg.maxActivations} activations were used before all four hidden heat sources were verified. Press R or Retry to restore the opening arrangement.`;
-      startButton.textContent = cfg.retryButtonLabel;
-      startButton.dataset.action = "retry";
-      nextButton.hidden = true;
-      overlay.classList.remove("hidden");
+    if (mapped === mechanisms.length) {
+      if (finishTimer === null) {
+        finishTimer = setTimeout(finishGame, 650);
+      }
       return;
     }
-    if (mapped === mechanisms.length && finishTimer === null) {
-      finishTimer = setTimeout(finishGame, 650);
+    if (activations >= cfg.maxActivations) {
+      const remaining = mechanisms.length - mapped;
+      const exactReason = cfg.splitLanes
+        ? `Activation limit reached (${activations} / ${cfg.maxActivations}): ${remaining} heat source${remaining === 1 ? "" : "s"} remained unmapped (${unmappedSourceSummary()}).`
+        : `Activation limit reached (${activations} / ${cfg.maxActivations}): ${remaining} hidden heat source${remaining === 1 ? "" : "s"} remained unmapped (${unmappedSourceSummary()}).`;
+      failLevel("SURVEY LIMIT REACHED", exactReason);
+      return;
     }
   }
 
   function missionReason() {
+    if (outcome && outcome.reason) return outcome.reason;
     const cfg = getConfig();
-    if (mapped === mechanisms.length) return `Mission complete: all ${mechanisms.length} hidden heat sources were verified.`;
-    if (activations >= cfg.maxActivations) return `Survey halted: ${cfg.maxActivations} activations used before all sources were verified.`;
+    if (mapped === mechanisms.length) {
+      const evaluation = evaluateVictory(cfg.id);
+      return evaluation.reason;
+    }
+    if (activations >= cfg.maxActivations) {
+      return `Survey halted: ${cfg.maxActivations} activations used with ${mechanisms.length - mapped} source(s) unmapped (${unmappedSourceSummary()}).`;
+    }
     return "Survey reset: the chamber survey restarted from its opening arrangement.";
   }
 
@@ -696,18 +932,16 @@
   }
 
   function update(dt) {
-    if (!running) return;
+    if (!running || outcomeLocked) return;
     const cfg = getConfig();
     const step = Math.min(dt / 16.667, 2);
     const dtSeconds = (step * 16.667) / 1000;
     if (cfg.timeLimitSeconds !== null && finishTimer === null && elapsedSeconds >= cfg.timeLimitSeconds && mapped < mechanisms.length) {
-      running = false;
-      overlayTitle.textContent = "TIMING WINDOW CLOSED";
-      overlayText.textContent = `Failure: the split-lane survey exceeded the tighter ${cfg.timeLimitSeconds}-second timing window. Press R or Retry to restart Level ${cfg.id}.`;
-      startButton.textContent = cfg.retryButtonLabel;
-      startButton.dataset.action = "retry";
-      nextButton.hidden = true;
-      overlay.classList.remove("hidden");
+      const remaining = mechanisms.length - mapped;
+      failLevel(
+        "TIMING WINDOW CLOSED",
+        `Timing window closed (${cfg.timeLimitSeconds}s limit): ${remaining} heat source${remaining === 1 ? "" : "s"} remained unmapped (${unmappedSourceSummary()}).`
+      );
       return;
     }
     elapsedAccumulator += dt;
@@ -754,6 +988,7 @@
     });
 
     if (player.y > H + 80) {
+      cableSwayFalls += 1;
       player.x = 78;
       player.y = 406;
       player.vx = 0;
