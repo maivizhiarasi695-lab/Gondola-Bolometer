@@ -12,6 +12,11 @@
   const activationCount = document.getElementById("activationCount");
   const windValue = document.getElementById("windValue");
   const starterHint = document.getElementById("starterHint");
+  const hazardBanner = document.getElementById("hazardBanner");
+  const hazardPhaseLabel = document.getElementById("hazardPhaseLabel");
+  const hazardCue = document.getElementById("hazardCue");
+  const hazardCountdown = document.getElementById("hazardCountdown");
+  const hazardFill = document.getElementById("hazardFill");
   const heatReading = document.getElementById("heatReading");
   const elapsedTime = document.getElementById("elapsedTime");
   const progressFill = document.getElementById("progressFill");
@@ -19,6 +24,13 @@
   const W = 960;
   const H = 540;
   const gravity = 0.55;
+  const LEVEL2_TIME_LIMIT = 45;
+  const HAZARD_SCHEDULE = {
+    standby: 1.5,
+    warning: 2.0,
+    active: 2.5,
+    recovery: 3.0
+  };
   const keys = new Set();
   const sensorGridSize = 48;
   let running = false;
@@ -44,6 +56,10 @@
   let currentLevel = 1;
   let level2Lane = null;
   let level2LaneLock = false;
+  let conveyorScroll = 0;
+  let finishTimer = null;
+  let toast = null;
+  let hazard = createOpeningHazard(1);
   const resetMechanismValues = [
     { x: 365, y: 365, r: 18, mapped: false, active: true, state: "idle", resetState: "idle", linked: [1], shape: "sheave" },
     { x: 613, y: 305, r: 18, mapped: false, active: false, state: "idle", resetState: "idle", linked: [2], shape: "bolometer" },
@@ -76,7 +92,120 @@
     { x: 535, y: 120, w: 120, h: 22, shape: "conveyor", state: "idle", resetState: "idle", conveyor: 1, directionReset: 1 }
   ];
 
+  function createOpeningHazard(level) {
+    if (level !== 2) {
+      return {
+        phase: "off",
+        phaseElapsed: 0,
+        phaseDuration: 0,
+        cycleCount: 0,
+        blockedAttempts: 0,
+        lastActionPhase: null,
+        lastActionResult: null,
+        conveyorMultiplier: 1,
+        windMultiplier: 1
+      };
+    }
+    return {
+      phase: "standby",
+      phaseElapsed: 0,
+      phaseDuration: HAZARD_SCHEDULE.standby,
+      cycleCount: 0,
+      blockedAttempts: 0,
+      lastActionPhase: null,
+      lastActionResult: null,
+      conveyorMultiplier: 1,
+      windMultiplier: 1
+    };
+  }
+
+  function showToast(text, color = "#70f4ff", duration = 1.2) {
+    toast = { text, color, life: duration, maxLife: duration };
+  }
+
+  function updateHazardBanner() {
+    if (!hazardBanner) return;
+    if (currentLevel !== 2) {
+      hazardBanner.classList.add("hidden");
+      hazardBanner.dataset.phase = "off";
+      return;
+    }
+    hazardBanner.classList.remove("hidden");
+    hazardBanner.dataset.phase = hazard.phase;
+    const remaining = Math.max(0, hazard.phaseDuration - hazard.phaseElapsed);
+    const ratio = hazard.phaseDuration > 0 ? Math.max(0, Math.min(1, remaining / hazard.phaseDuration)) : 0;
+    const windowLeft = Math.max(0, LEVEL2_TIME_LIMIT - elapsedSeconds);
+    const phaseMeta = {
+      standby: { label: "STANDBY", cue: `SURGE INCOMING · WINDOW ${windowLeft}s` },
+      warning: { label: "WARNING", cue: `SURGE IMMINENT · ${windowLeft}s LEFT` },
+      active: { label: "ACTIVE", cue: "SENSOR JAMMED · BELTS SURGING" },
+      recovery: { label: "RECOVERY", cue: `CLEAR WINDOW · MAP NOW (${windowLeft}s)` }
+    };
+    const meta = phaseMeta[hazard.phase] || phaseMeta.standby;
+    hazardPhaseLabel.textContent = meta.label;
+    hazardCue.textContent = meta.cue;
+    hazardCountdown.textContent = `${remaining.toFixed(1)}s`;
+    hazardFill.style.width = `${ratio * 100}%`;
+  }
+
+  function advanceHazard(dtSeconds) {
+    if (currentLevel !== 2 || dtSeconds <= 0) return;
+    let remainingDt = dtSeconds;
+    while (remainingDt > 0) {
+      const timeToNext = hazard.phaseDuration - hazard.phaseElapsed;
+      if (remainingDt < timeToNext) {
+        hazard.phaseElapsed += remainingDt;
+        remainingDt = 0;
+      } else {
+        remainingDt -= timeToNext;
+        if (hazard.phase === "standby") {
+          hazard.phase = "warning";
+          hazard.phaseElapsed = 0;
+          hazard.phaseDuration = HAZARD_SCHEDULE.warning;
+          hazard.conveyorMultiplier = 1;
+          hazard.windMultiplier = 1;
+          showToast("WARNING · SURGE IN 2.0s", "#ffb347", 1.15);
+        } else if (hazard.phase === "warning") {
+          hazard.phase = "active";
+          hazard.phaseElapsed = 0;
+          hazard.phaseDuration = HAZARD_SCHEDULE.active;
+          hazard.conveyorMultiplier = 2.4;
+          hazard.windMultiplier = 2.2;
+          shake = Math.max(shake, 7);
+          showToast("SURGE ACTIVE · SENSOR JAMMED", "#ff5b4d", 1.3);
+        } else if (hazard.phase === "active") {
+          hazard.phase = "recovery";
+          hazard.phaseElapsed = 0;
+          hazard.phaseDuration = HAZARD_SCHEDULE.recovery;
+          hazard.cycleCount += 1;
+          hazard.conveyorMultiplier = 1;
+          hazard.windMultiplier = 1;
+          showToast("RECOVERY WINDOW · CLEAR TO MAP", "#4ef2c3", 1.3);
+        } else if (hazard.phase === "recovery") {
+          hazard.phase = "warning";
+          hazard.phaseElapsed = 0;
+          hazard.phaseDuration = HAZARD_SCHEDULE.warning;
+          hazard.conveyorMultiplier = 1;
+          hazard.windMultiplier = 1;
+          showToast("WARNING · NEXT SURGE IN 2.0s", "#ffb347", 1.15);
+        } else {
+          break;
+        }
+      }
+    }
+  }
+
+  function nextReversePlatformIndices() {
+    if (!starterComplete || activations % 3 !== 2) return new Set();
+    const mechanismIndex = Math.floor(activations / 3) % mechanisms.length;
+    return new Set(mechanisms[mechanismIndex].linked);
+  }
+
   function resetWorld(level = currentLevel) {
+    if (finishTimer !== null) {
+      clearTimeout(finishTimer);
+      finishTimer = null;
+    }
     currentLevel = level;
     player = { x: 78, y: 406, w: 28, h: 38, vx: 0, vy: 0, grounded: false, facing: 1 };
     const platformConfig = level === 2 ? level2PlatformValues : resetPlatformValues;
@@ -90,6 +219,9 @@
     sensorFlash = 0;
     shake = 0;
     windPhase = 0;
+    wind = 0;
+    conveyorScroll = 0;
+    toast = null;
     starterComplete = level === 2;
     heatLevel = 0;
     marker = null;
@@ -98,9 +230,16 @@
     elapsedAccumulator = 0;
     level2Lane = null;
     level2LaneLock = false;
+    hazard = createOpeningHazard(level);
     heatReading.textContent = "HEAT --";
+    windValue.textContent = "CALM";
     aim = { x: 620, y: 220 };
-    starterHint.classList.remove("hidden");
+    if (level === 2) {
+      starterHint.classList.add("hidden");
+    } else {
+      starterHint.classList.remove("hidden");
+    }
+    updateHazardBanner();
     updateHud();
   }
 
@@ -108,7 +247,9 @@
     sourceCount.textContent = `${mapped} / ${mechanisms.length}`;
     activationCount.textContent = activations;
     progressFill.style.width = `${(mapped / mechanisms.length) * 100}%`;
-    elapsedTime.textContent = formatElapsed(elapsedSeconds);
+    elapsedTime.textContent = currentLevel === 2
+      ? `${formatElapsed(elapsedSeconds)} / ${formatElapsed(LEVEL2_TIME_LIMIT)}`
+      : formatElapsed(elapsedSeconds);
   }
 
   function level2ConstraintStatus() {
@@ -161,13 +302,16 @@
   }
 
   function finishGame() {
+    finishTimer = null;
     running = false;
     completed = true;
-    elapsedTime.textContent = formatElapsed(elapsedSeconds);
+    elapsedTime.textContent = currentLevel === 2
+      ? `${formatElapsed(elapsedSeconds)} / ${formatElapsed(LEVEL2_TIME_LIMIT)}`
+      : formatElapsed(elapsedSeconds);
     overlayTitle.textContent = currentLevel === 1 ? "CHAMBER MAP COMPLETE" : "DUAL-TARGET MAP COMPLETE";
     overlayText.textContent = currentLevel === 1
       ? `All hidden heat sources were mapped in ${activations} activations. The tramway remains stable despite the crosswind.`
-      : `Both split-lane targets were mapped in ${activations} activations before the tighter timing window closed.`;
+      : `Both split-lane targets were mapped in ${activations} activations (${hazard.cycleCount} surge cycle${hazard.cycleCount === 1 ? "" : "s"}, ${hazard.blockedAttempts} jammed) before the ${LEVEL2_TIME_LIMIT}s window closed.`;
     startButton.textContent = "RUN SURVEY AGAIN";
     nextButton.hidden = currentLevel !== 1;
     overlay.classList.remove("hidden");
@@ -192,33 +336,55 @@
     return missionReason();
   }
 
-  function openingArrangement() {
+  function openingArrangement(level = currentLevel) {
+    const platformConfig = level === 2 ? level2PlatformValues : resetPlatformValues;
+    const mechanismConfig = level === 2 ? level2MechanismValues : resetMechanismValues;
     return {
+      level,
       player: { x: 78, y: 406, w: 28, h: 38, vx: 0, vy: 0, grounded: false, facing: 1 },
-      platforms: resetPlatformValues.map((platform) => ({ ...platform })),
-      mechanisms: resetMechanismValues.map((mechanism) => ({ ...mechanism, linked: [...mechanism.linked] })),
+      platforms: platformConfig.map((platform) => ({ ...platform })),
+      mechanisms: mechanismConfig.map((mechanism) => ({ ...mechanism, linked: [...mechanism.linked] })),
       activations: 0,
       mapped: 0,
-      starterComplete: false,
+      elapsedSeconds: 0,
+      starterComplete: level === 2,
+      level2Lane: null,
+      hazard: createOpeningHazard(level),
       aim: { x: 620, y: 220 }
     };
   }
 
-  function arrangementMatchesOpening() {
-    const expected = openingArrangement();
-    return (
+  function arrangementMatchesOpening(level = currentLevel) {
+    const expected = openingArrangement(level);
+    const baseMatch = (
+      currentLevel === expected.level &&
       player.x === expected.player.x &&
       player.y === expected.player.y &&
       activations === expected.activations &&
       mapped === expected.mapped &&
+      elapsedSeconds === expected.elapsedSeconds &&
       starterComplete === expected.starterComplete &&
+      platforms.length === expected.platforms.length &&
       platforms.every((platform, index) => platform.conveyor === expected.platforms[index].conveyor) &&
+      mechanisms.length === expected.mechanisms.length &&
       mechanisms.every((mechanism, index) =>
         mechanism.x === expected.mechanisms[index].x &&
         mechanism.y === expected.mechanisms[index].y &&
         mechanism.mapped === expected.mechanisms[index].mapped &&
         mechanism.active === expected.mechanisms[index].active
       )
+    );
+    if (!baseMatch) return false;
+    if (level !== 2) return true;
+    return (
+      level2Lane === null &&
+      level2LaneLock === false &&
+      hazard.phase === expected.hazard.phase &&
+      hazard.phaseElapsed === 0 &&
+      hazard.cycleCount === 0 &&
+      hazard.blockedAttempts === 0 &&
+      hazard.conveyorMultiplier === 1 &&
+      hazard.windMultiplier === 1
     );
   }
 
@@ -240,6 +406,13 @@
     getLevel: () => currentLevel,
     getLevel2Lane: () => level2Lane,
     getLevel2Constraint: level2ConstraintStatus,
+    getHazardState: () => ({
+      ...hazard,
+      phaseRemaining: Math.max(0, hazard.phaseDuration - hazard.phaseElapsed),
+      timeRemaining: currentLevel === 2 ? Math.max(0, LEVEL2_TIME_LIMIT - elapsedSeconds) : null
+    }),
+    isRunning: () => running,
+    isCompleted: () => completed,
     getActivationState: () => ({
       activations,
       mapped,
@@ -309,23 +482,57 @@
     level2Lane = level2Lane === "left" ? "right" : "left";
   }
 
+  function spawnBurst(x, y, count, color = "#70f4ff") {
+    for (let i = 0; i < count; i += 1) {
+      const angle = Math.random() * Math.PI * 2;
+      particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * (1 + Math.random() * 3),
+        vy: Math.sin(angle) * (1 + Math.random() * 3),
+        life: 40,
+        color
+      });
+    }
+  }
+
   function activateSensor() {
     if (!running || activationInputHeld) return;
     activationInputHeld = true;
     placeMarker();
     const hit = mechanismHitBySensor();
+    const hazardBlocked = currentLevel === 2 && hazard.phase === "active";
+    const actionPhase = hazard.phase;
 
     activations += 1;
     sensorFlash = 12;
     shake = 4;
-    if (hit !== null) {
+
+    if (hazardBlocked) {
+      hazard.blockedAttempts += 1;
+      hazard.lastActionPhase = actionPhase;
+      hazard.lastActionResult = "blocked";
+      if (marker) {
+        marker.verified = false;
+        marker.blocked = true;
+      }
+      sensorFlash = 18;
+      shake = 8;
+      spawnBurst(aim.x, aim.y, 16, "#ff5b4d");
+      showToast("JAMMED! WAIT FOR RECOVERY", "#ff5b4d", 1.25);
+    } else if (hit !== null) {
       const mechanism = mechanisms[hit];
       const targetAllowed = level2TargetRule(mechanism);
       if (!mechanism.mapped && targetAllowed) {
-        if (marker) marker.verified = true;
+        if (marker) {
+          marker.verified = true;
+          marker.blocked = false;
+        }
         mechanism.mapped = true;
         mechanism.state = "completed";
         mapped += 1;
+        hazard.lastActionPhase = actionPhase;
+        hazard.lastActionResult = "mapped";
         if (!starterComplete) {
           starterComplete = true;
           starterHint.classList.add("hidden");
@@ -333,33 +540,57 @@
             if (index > 0) item.active = true;
           });
         }
-        for (let i = 0; i < 24; i += 1) {
-          const angle = Math.random() * Math.PI * 2;
-          particles.push({ x: mechanism.x, y: mechanism.y, vx: Math.cos(angle) * (1 + Math.random() * 3), vy: Math.sin(angle) * (1 + Math.random() * 3), life: 40 });
+        spawnBurst(mechanism.x, mechanism.y, 24, "#70f4ff");
+        if (currentLevel === 2) {
+          showToast(
+            actionPhase === "recovery" ? "MAPPED IN RECOVERY WINDOW" : "HEAT SOURCE VERIFIED",
+            actionPhase === "recovery" ? "#4ef2c3" : "#70f4ff",
+            1.1
+          );
         }
-      }
-      if (!targetAllowed) {
-        marker.verified = false;
+      } else if (!targetAllowed) {
+        if (marker) {
+          marker.verified = false;
+          marker.blocked = false;
+        }
+        hazard.lastActionPhase = actionPhase;
+        hazard.lastActionResult = "wrong-lane";
         sensorFlash = 16;
         shake = 6;
+        showToast(`WRONG LANE · USE ${level2Lane.toUpperCase()}`, "#ffb347", 1.25);
+      } else {
+        hazard.lastActionPhase = actionPhase;
+        hazard.lastActionResult = "already-mapped";
       }
+    } else {
+      hazard.lastActionPhase = actionPhase;
+      hazard.lastActionResult = "miss";
     }
+
     if (starterComplete && activations % 3 === 0) {
       reverseAdjacentConveyors((activations / 3 - 1) % mechanisms.length);
       if (currentLevel === 2) switchLevel2Lane();
       shake = 10;
+      const reversalNote = currentLevel === 2 && level2Lane
+        ? `CONVEYORS REVERSED · LANE: ${level2Lane.toUpperCase()}`
+        : "CONVEYORS REVERSED";
+      showToast(reversalNote, hazardBlocked ? "#ff5b4d" : "#ffb347", 1.35);
     }
+
     updateHud();
     if (activations >= 12 && mapped < mechanisms.length) {
       running = false;
       overlayTitle.textContent = "SURVEY LIMIT REACHED";
-      overlayText.textContent = "Failure: twelve activations were used before all four hidden heat sources were verified. Press R or Retry to restore the opening arrangement.";
-      startButton.textContent = "RETRY SURVEY";
+      overlayText.textContent = currentLevel === 2
+        ? "Failure: twelve activations were used before both split-lane targets were verified. Press R or Retry to restore Level 2."
+        : "Failure: twelve activations were used before all four hidden heat sources were verified. Press R or Retry to restore the opening arrangement.";
+      startButton.textContent = currentLevel === 2 ? "RETRY LEVEL 2" : "RETRY SURVEY";
+      nextButton.hidden = true;
       overlay.classList.remove("hidden");
       return;
     }
-    if (mapped === mechanisms.length) {
-      setTimeout(finishGame, 650);
+    if (mapped === mechanisms.length && finishTimer === null) {
+      finishTimer = setTimeout(finishGame, 650);
     }
   }
 
@@ -388,10 +619,11 @@
   function update(dt) {
     if (!running) return;
     const step = Math.min(dt / 16.667, 2);
-    if (currentLevel === 2 && elapsedSeconds >= 45 && mapped < mechanisms.length) {
+    const dtSeconds = (step * 16.667) / 1000;
+    if (currentLevel === 2 && finishTimer === null && elapsedSeconds >= LEVEL2_TIME_LIMIT && mapped < mechanisms.length) {
       running = false;
       overlayTitle.textContent = "TIMING WINDOW CLOSED";
-      overlayText.textContent = "Failure: the split-lane survey exceeded the tighter 45-second timing window. Press R or Retry to restart Level 2.";
+      overlayText.textContent = `Failure: the split-lane survey exceeded the tighter ${LEVEL2_TIME_LIMIT}-second timing window. Press R or Retry to restart Level 2.`;
       startButton.textContent = "RETRY LEVEL 2";
       nextButton.hidden = true;
       overlay.classList.remove("hidden");
@@ -401,12 +633,19 @@
     if (elapsedAccumulator >= 1000) {
       elapsedSeconds += Math.floor(elapsedAccumulator / 1000);
       elapsedAccumulator %= 1000;
-      elapsedTime.textContent = formatElapsed(elapsedSeconds);
+      updateHud();
+    }
+    if (currentLevel === 2 && finishTimer === null) {
+      advanceHazard(dtSeconds);
+      updateHazardBanner();
     }
     updateHeatReading();
-    windPhase += 0.018 * step;
-    wind = Math.sin(windPhase) * 0.38;
-    windValue.textContent = Math.abs(wind) > .28 ? "SWAY" : "CALM";
+    windPhase += 0.018 * step * hazard.windMultiplier;
+    wind = Math.sin(windPhase) * 0.38 * hazard.windMultiplier;
+    windValue.textContent = hazard.phase === "active"
+      ? "GUST"
+      : Math.abs(wind) > .28 ? "SWAY" : "CALM";
+    conveyorScroll += 0.72 * hazard.conveyorMultiplier * step;
 
     const direction = (keys.has("ArrowRight") || keys.has("KeyD") ? 1 : 0) - (keys.has("ArrowLeft") || keys.has("KeyA") ? 1 : 0);
     player.vx = direction * 3.4;
@@ -429,7 +668,7 @@
         player.y = platform.y - player.h;
         player.vy = 0;
         player.grounded = true;
-        player.x += platform.conveyor * 0.55 * step;
+        player.x += platform.conveyor * 0.55 * hazard.conveyorMultiplier * step;
       }
     });
 
@@ -446,6 +685,10 @@
       particle.life -= step;
       return particle.life > 0;
     });
+    if (toast) {
+      toast.life -= dtSeconds;
+      if (toast.life <= 0) toast = null;
+    }
     sensorFlash = Math.max(0, sensorFlash - step);
     shake = Math.max(0, shake - step);
   }
@@ -524,21 +767,139 @@
     ctx.fillRect(898, 86, 4, 4);
   }
 
-  function drawPlatforms() {
-    platforms.forEach((platform) => {
-      ctx.fillStyle = "#1b333d";
-      ctx.fillRect(platform.x, platform.y, platform.w, platform.h);
-      ctx.fillStyle = "#5d7d89";
-      ctx.fillRect(platform.x, platform.y, platform.w, 4);
-      ctx.strokeStyle = platform.conveyor > 0 ? "#70f4ff" : "#ffb347";
+  function drawSplitLaneOverlay() {
+    if (currentLevel !== 2) return;
+    ctx.save();
+    if (level2Lane === "left") {
+      ctx.fillStyle = "rgba(112, 244, 255, 0.045)";
+      ctx.fillRect(0, 0, W / 2, H);
+    } else if (level2Lane === "right") {
+      ctx.fillStyle = "rgba(255, 179, 71, 0.045)";
+      ctx.fillRect(W / 2, 0, W / 2, H);
+    }
+    const dividerColor = hazard.phase === "active"
+      ? "rgba(255, 91, 77, 0.85)"
+      : hazard.phase === "warning"
+        ? "rgba(255, 179, 71, 0.8)"
+        : hazard.phase === "recovery"
+          ? "rgba(78, 242, 195, 0.55)"
+          : "rgba(112, 244, 255, 0.3)";
+    ctx.strokeStyle = dividerColor;
+    ctx.lineWidth = hazard.phase === "warning" || hazard.phase === "active" ? 2.5 : 1.5;
+    ctx.setLineDash([10, 8]);
+    ctx.beginPath();
+    ctx.moveTo(W / 2, 62);
+    ctx.lineTo(W / 2, H);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (hazard.phase === "warning") {
+      const pulse = 0.45 + 0.55 * Math.abs(Math.sin(hazard.phaseElapsed * 10));
+      ctx.strokeStyle = `rgba(255, 179, 71, ${pulse})`;
       ctx.lineWidth = 2;
-      for (let x = platform.x + 12; x < platform.x + platform.w - 4; x += 24) {
-        const offset = (platform.conveyor > 0 ? 1 : -1) * ((windPhase * 40) % 24);
+      for (let y = 90; y < H - 30; y += 54) {
         ctx.beginPath();
-        ctx.moveTo(x + offset, platform.y + 13);
-        ctx.lineTo(x + 8 + offset, platform.y + 9);
+        ctx.moveTo(W / 2 - 9, y);
+        ctx.lineTo(W / 2, y + 9);
+        ctx.lineTo(W / 2 + 9, y);
         ctx.stroke();
       }
+    }
+
+    ctx.font = "700 11px Segoe UI";
+    ctx.fillStyle = level2Lane === "left" ? "#70f4ff" : "rgba(176, 210, 222, 0.55)";
+    ctx.fillText(level2Lane === "left" ? "LEFT LANE · ACTIVE" : "LEFT LANE", 18, 28);
+    ctx.textAlign = "right";
+    ctx.fillStyle = level2Lane === "right" ? "#ffb347" : "rgba(176, 210, 222, 0.55)";
+    ctx.fillText(level2Lane === "right" ? "RIGHT LANE · ACTIVE" : "RIGHT LANE", W - 18, 28);
+    ctx.restore();
+  }
+
+  function drawDarkChamberShroud() {
+    if (currentLevel !== 2 || hazard.phase !== "active") return;
+    ctx.save();
+    ctx.fillStyle = "rgba(3, 6, 10, 0.62)";
+    ctx.fillRect(0, 0, W, H);
+    const playerCx = player.x + player.w / 2;
+    const playerCy = player.y + player.h / 2;
+    const glow = ctx.createRadialGradient(playerCx, playerCy, 14, playerCx, playerCy, 130);
+    glow.addColorStop(0, "rgba(255, 120, 90, 0.16)");
+    glow.addColorStop(1, "rgba(255, 91, 77, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(playerCx, playerCy, 130, 0, Math.PI * 2);
+    ctx.fill();
+
+    const aimGlow = ctx.createRadialGradient(aim.x, aim.y, 10, aim.x, aim.y, 92);
+    aimGlow.addColorStop(0, "rgba(255, 91, 77, 0.22)");
+    aimGlow.addColorStop(1, "rgba(255, 91, 77, 0)");
+    ctx.fillStyle = aimGlow;
+    ctx.beginPath();
+    ctx.arc(aim.x, aim.y, 92, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawHazardFrame() {
+    if (currentLevel !== 2) return;
+    ctx.save();
+    if (hazard.phase === "warning") {
+      const alpha = 0.25 + 0.35 * Math.abs(Math.sin(hazard.phaseElapsed * 9));
+      ctx.strokeStyle = `rgba(255, 179, 71, ${alpha})`;
+      ctx.lineWidth = 6;
+      ctx.strokeRect(3, 3, W - 6, H - 6);
+    } else if (hazard.phase === "active") {
+      const alpha = 0.55 + 0.35 * Math.abs(Math.sin(hazard.phaseElapsed * 14));
+      ctx.strokeStyle = `rgba(255, 91, 77, ${alpha})`;
+      ctx.lineWidth = 9;
+      ctx.strokeRect(4.5, 4.5, W - 9, H - 9);
+    } else if (hazard.phase === "recovery") {
+      const alpha = 0.22 + 0.18 * Math.abs(Math.sin(hazard.phaseElapsed * 4));
+      ctx.strokeStyle = `rgba(78, 242, 195, ${alpha})`;
+      ctx.lineWidth = 5;
+      ctx.strokeRect(2.5, 2.5, W - 5, H - 5);
+    }
+    ctx.restore();
+  }
+
+  function drawPlatforms() {
+    const impendingReverse = nextReversePlatformIndices();
+    platforms.forEach((platform, index) => {
+      const surge = currentLevel === 2 && hazard.phase === "active";
+      ctx.save();
+      ctx.fillStyle = surge ? "#2b1c20" : "#1b333d";
+      ctx.fillRect(platform.x, platform.y, platform.w, platform.h);
+      ctx.fillStyle = surge ? "#ff7b6b" : "#5d7d89";
+      ctx.fillRect(platform.x, platform.y, platform.w, 4);
+
+      if (impendingReverse.has(index)) {
+        const pulse = 0.55 + 0.45 * Math.abs(Math.sin(windPhase * 9));
+        ctx.strokeStyle = `rgba(255, 179, 71, ${pulse})`;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.strokeRect(platform.x - 1, platform.y - 1, platform.w + 2, platform.h + 2);
+        ctx.setLineDash([]);
+      }
+
+      ctx.beginPath();
+      ctx.rect(platform.x + 2, platform.y + 4, platform.w - 4, 16);
+      ctx.clip();
+      ctx.strokeStyle = surge
+        ? "#ff5b4d"
+        : platform.conveyor > 0 ? "#70f4ff" : "#ffb347";
+      ctx.lineWidth = 2;
+      const stepX = 24;
+      const offset = ((platform.conveyor > 0 ? 1 : -1) * conveyorScroll) % stepX;
+      const dir = platform.conveyor > 0 ? 1 : -1;
+      for (let x = platform.x - stepX; x < platform.x + platform.w + stepX; x += stepX) {
+        const cx = x + offset;
+        ctx.beginPath();
+        ctx.moveTo(cx - 4 * dir, platform.y + 8);
+        ctx.lineTo(cx + 3 * dir, platform.y + 12);
+        ctx.lineTo(cx - 4 * dir, platform.y + 16);
+        ctx.stroke();
+      }
+      ctx.restore();
     });
   }
 
@@ -599,45 +960,91 @@
   function drawSensor() {
     const sx = player.x + player.w / 2;
     const sy = player.y + player.h / 2;
+    const jammed = currentLevel === 2 && hazard.phase === "active";
     ctx.save();
-    ctx.strokeStyle = sensorFlash > 0 ? "#ffffff" : "rgba(112,244,255,.72)";
+    ctx.strokeStyle = sensorFlash > 0 ? "#ffffff" : jammed ? "rgba(255,91,77,.78)" : "rgba(112,244,255,.72)";
     ctx.lineWidth = sensorFlash > 0 ? 3 : 1;
-    ctx.setLineDash(sensorFlash > 0 ? [] : [7, 7]);
+    ctx.setLineDash(sensorFlash > 0 ? [] : jammed ? [3, 6] : [7, 7]);
     ctx.beginPath();
     ctx.moveTo(sx, sy);
     ctx.lineTo(aim.x, aim.y);
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = "#70f4ff";
+    ctx.fillStyle = jammed ? "#ff5b4d" : "#70f4ff";
     ctx.beginPath();
     ctx.arc(aim.x, aim.y, sensorFlash > 0 ? 7 : 4, 0, Math.PI * 2);
     ctx.fill();
+    if (jammed) {
+      ctx.strokeStyle = "#ff5b4d";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(aim.x - 10, aim.y - 10);
+      ctx.lineTo(aim.x + 10, aim.y + 10);
+      ctx.moveTo(aim.x + 10, aim.y - 10);
+      ctx.lineTo(aim.x - 10, aim.y + 10);
+      ctx.stroke();
+    }
     if (currentLevel === 2) {
       ctx.fillStyle = level2Lane === "left" ? "#70f4ff" : level2Lane === "right" ? "#ffb347" : "#dceaf0";
       ctx.font = "700 13px Segoe UI";
       ctx.fillText(level2ConstraintStatus(), 18, H - 18);
+      if (activations % 3 === 2) {
+        ctx.fillStyle = "#ffb347";
+        ctx.font = "700 12px Segoe UI";
+        ctx.fillText("NEXT ACT: REVERSES CONVEYOR + SWITCHES LANE", 18, H - 36);
+      }
     }
     if (marker) {
-      ctx.strokeStyle = marker.verified ? "#70f4ff" : "#ff6f61";
+      const markerColor = marker.verified ? "#70f4ff" : marker.blocked ? "#ff5b4d" : "#ff6f61";
+      ctx.strokeStyle = markerColor;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(marker.x - 8, marker.y);
-      ctx.lineTo(marker.x + 8, marker.y);
-      ctx.moveTo(marker.x, marker.y - 8);
-      ctx.lineTo(marker.x, marker.y + 8);
+      if (marker.blocked) {
+        ctx.moveTo(marker.x - 9, marker.y - 9);
+        ctx.lineTo(marker.x + 9, marker.y + 9);
+        ctx.moveTo(marker.x + 9, marker.y - 9);
+        ctx.lineTo(marker.x - 9, marker.y + 9);
+      } else {
+        ctx.moveTo(marker.x - 8, marker.y);
+        ctx.lineTo(marker.x + 8, marker.y);
+        ctx.moveTo(marker.x, marker.y - 8);
+        ctx.lineTo(marker.x, marker.y + 8);
+      }
       ctx.stroke();
-      ctx.fillStyle = marker.verified ? "rgba(112,244,255,.16)" : "rgba(255,111,97,.16)";
+      ctx.fillStyle = marker.verified
+        ? "rgba(112,244,255,.16)"
+        : marker.blocked
+          ? "rgba(255,91,77,.24)"
+          : "rgba(255,111,97,.16)";
       ctx.beginPath();
       ctx.arc(marker.x, marker.y, 14, 0, Math.PI * 2);
       ctx.fill();
+    }
+    if (toast) {
+      const alpha = Math.max(0, Math.min(1, toast.life / Math.min(0.4, toast.maxLife)));
+      ctx.globalAlpha = alpha;
+      ctx.font = "800 13px Segoe UI";
+      ctx.textAlign = "center";
+      ctx.fillStyle = "rgba(5, 14, 20, 0.86)";
+      const textWidth = ctx.measureText(toast.text).width + 24;
+      ctx.fillRect(W / 2 - textWidth / 2, H - 62, textWidth, 26);
+      ctx.strokeStyle = toast.color;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(W / 2 - textWidth / 2, H - 62, textWidth, 26);
+      ctx.fillStyle = toast.color;
+      ctx.fillText(toast.text, W / 2, H - 44);
     }
     ctx.restore();
   }
 
   function drawParticles() {
     particles.forEach((particle) => {
-      ctx.fillStyle = `rgba(112,244,255,${Math.max(0, particle.life / 40)})`;
+      const alpha = Math.max(0, particle.life / 40);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = particle.color || "#70f4ff";
       ctx.fillRect(particle.x, particle.y, 3, 3);
+      ctx.restore();
     });
   }
 
@@ -645,12 +1052,15 @@
     ctx.save();
     if (shake > 0) ctx.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
     drawBackground();
+    drawSplitLaneOverlay();
     drawCable();
     drawPlatforms();
     drawMechanisms();
+    drawDarkChamberShroud();
     drawPlayer();
     drawSensor();
     drawParticles();
+    drawHazardFrame();
     ctx.restore();
   }
 
@@ -689,7 +1099,10 @@
   canvas.addEventListener("pointercancel", releaseSensorActivation);
   canvas.addEventListener("pointerleave", releaseSensorActivation);
   startButton.addEventListener("click", () => {
-    if (completed || !running && startButton.textContent === "RETRY SURVEY") {
+    if (
+      completed ||
+      (!running && (startButton.textContent === "RETRY SURVEY" || startButton.textContent === "RETRY LEVEL 2"))
+    ) {
       retryGame();
       return;
     }

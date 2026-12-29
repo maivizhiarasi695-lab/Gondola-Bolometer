@@ -27,6 +27,14 @@
         <b>FIRST SURVEY</b>
         Aim at the cyan cable sheave and activate its bolometer.
       </div>
+      <div id="hazardBanner" class="hazard-banner hidden" data-phase="off" aria-live="polite">
+        <div class="hazard-banner-row">
+          <span id="hazardPhaseLabel" class="hazard-phase">STANDBY</span>
+          <span id="hazardCue" class="hazard-cue">SPLIT-LANE SURVEY READY</span>
+          <span id="hazardCountdown" class="hazard-countdown">1.5s</span>
+        </div>
+        <div class="hazard-track"><div id="hazardFill" class="hazard-fill"></div></div>
+      </div>
       <div id="overlay" class="overlay">
         <div class="panel">
           <p class="eyebrow">DARK CHAMBER SURVEY</p>

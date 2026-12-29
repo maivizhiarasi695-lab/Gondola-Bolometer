@@ -89,6 +89,127 @@ canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
 .starter-hint b { color: #70f4ff; margin-right: 8px; letter-spacing: .12em; }
 .starter-hint.hidden { display: none; }
 
+.hazard-banner {
+  position: absolute;
+  left: 50%;
+  top: 10px;
+  transform: translateX(-50%);
+  width: min(460px, 86%);
+  padding: 7px 12px 6px;
+  border: 1px solid #5b7e8d;
+  background: rgba(5, 16, 23, .9);
+  color: #dcebf1;
+  font-size: 11px;
+  letter-spacing: .09em;
+  box-shadow: 0 4px 18px #000a;
+  pointer-events: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+.hazard-banner.hidden { display: none; }
+.hazard-banner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 5px;
+}
+.hazard-phase {
+  font-weight: 800;
+  padding: 2px 6px;
+  background: #25404c;
+  color: #edfaff;
+  letter-spacing: .12em;
+}
+.hazard-cue {
+  flex: 1;
+  text-align: center;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hazard-countdown {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  min-width: 44px;
+  text-align: right;
+}
+.hazard-track {
+  height: 4px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, .12);
+}
+.hazard-fill {
+  height: 100%;
+  width: 100%;
+  background: var(--cyan);
+  transition: width 80ms linear, background 120ms ease;
+}
+.hazard-banner[data-phase="standby"] {
+  border-color: #5d8da0;
+}
+.hazard-banner[data-phase="standby"] .hazard-phase {
+  background: #214e61;
+  color: #b4fbff;
+}
+.hazard-banner[data-phase="standby"] .hazard-fill {
+  background: #70f4ff;
+}
+.hazard-banner[data-phase="warning"] {
+  border-color: #ffb347;
+  box-shadow: 0 0 18px rgba(255, 179, 71, .45);
+  animation: hazardPulseAmber 0.6s ease-in-out infinite alternate;
+}
+.hazard-banner[data-phase="warning"] .hazard-phase {
+  background: #ffb347;
+  color: #09131a;
+}
+.hazard-banner[data-phase="warning"] .hazard-countdown {
+  color: #ffb347;
+}
+.hazard-banner[data-phase="warning"] .hazard-fill {
+  background: #ffb347;
+}
+.hazard-banner[data-phase="active"] {
+  border-color: #ff5b4d;
+  background: rgba(34, 8, 10, .94);
+  box-shadow: 0 0 24px rgba(255, 91, 77, .65);
+  animation: hazardPulseRed 0.35s ease-in-out infinite alternate;
+}
+.hazard-banner[data-phase="active"] .hazard-phase {
+  background: #ff5b4d;
+  color: #090606;
+}
+.hazard-banner[data-phase="active"] .hazard-cue,
+.hazard-banner[data-phase="active"] .hazard-countdown {
+  color: #ffd3ce;
+}
+.hazard-banner[data-phase="active"] .hazard-fill {
+  background: #ff5b4d;
+}
+.hazard-banner[data-phase="recovery"] {
+  border-color: #4ef2c3;
+  box-shadow: 0 0 14px rgba(78, 242, 195, .35);
+}
+.hazard-banner[data-phase="recovery"] .hazard-phase {
+  background: #4ef2c3;
+  color: #051614;
+}
+.hazard-banner[data-phase="recovery"] .hazard-countdown {
+  color: #4ef2c3;
+}
+.hazard-banner[data-phase="recovery"] .hazard-fill {
+  background: #4ef2c3;
+}
+@keyframes hazardPulseAmber {
+  from { box-shadow: 0 0 10px rgba(255, 179, 71, .28); }
+  to { box-shadow: 0 0 24px rgba(255, 179, 71, .68); }
+}
+@keyframes hazardPulseRed {
+  from { box-shadow: 0 0 14px rgba(255, 91, 77, .42); }
+  to { box-shadow: 0 0 30px rgba(255, 91, 77, .85); }
+}
+
 .heat-reading {
   position: absolute;
   right: 12px;
