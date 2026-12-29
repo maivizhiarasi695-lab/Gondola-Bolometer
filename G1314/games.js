@@ -10,6 +10,7 @@
   const sourceCount = document.getElementById("sourceCount");
   const activationCount = document.getElementById("activationCount");
   const windValue = document.getElementById("windValue");
+  const starterHint = document.getElementById("starterHint");
 
   const W = 960;
   const H = 540;
@@ -29,6 +30,7 @@
   let platforms;
   let mechanisms;
   let particles;
+  let starterComplete = false;
 
   function resetWorld() {
     player = { x: 78, y: 406, w: 28, h: 38, vx: 0, vy: 0, grounded: false, facing: 1 };
@@ -42,10 +44,10 @@
       { x: 650, y: 150, w: 145, h: 22, conveyor: -1 }
     ];
     mechanisms = [
-      { x: 365, y: 365, r: 18, mapped: false, linked: [1] },
-      { x: 613, y: 305, r: 18, mapped: false, linked: [2] },
-      { x: 220, y: 235, r: 18, mapped: false, linked: [4] },
-      { x: 718, y: 125, r: 18, mapped: false, linked: [6] }
+      { x: 365, y: 365, r: 18, mapped: false, active: true, linked: [1] },
+      { x: 613, y: 305, r: 18, mapped: false, active: false, linked: [2] },
+      { x: 220, y: 235, r: 18, mapped: false, active: false, linked: [4] },
+      { x: 718, y: 125, r: 18, mapped: false, active: false, linked: [6] }
     ];
     particles = [];
     activations = 0;
@@ -54,6 +56,8 @@
     sensorFlash = 0;
     shake = 0;
     windPhase = 0;
+    starterComplete = false;
+    starterHint.classList.remove("hidden");
     updateHud();
   }
 
@@ -104,6 +108,7 @@
     let nearest = Infinity;
 
     mechanisms.forEach((mechanism, index) => {
+      if (!mechanism.active) return;
       const mx = mechanism.x - (player.x + player.w / 2);
       const my = mechanism.y - (player.y + player.h / 2);
       const projection = mx * ux + my * uy;
@@ -122,13 +127,20 @@
       if (!mechanism.mapped) {
         mechanism.mapped = true;
         mapped += 1;
+        if (!starterComplete) {
+          starterComplete = true;
+          starterHint.classList.add("hidden");
+          mechanisms.forEach((item, index) => {
+            if (index > 0) item.active = true;
+          });
+        }
         for (let i = 0; i < 24; i += 1) {
           const angle = Math.random() * Math.PI * 2;
           particles.push({ x: mechanism.x, y: mechanism.y, vx: Math.cos(angle) * (1 + Math.random() * 3), vy: Math.sin(angle) * (1 + Math.random() * 3), life: 40 });
         }
       }
     }
-    if (activations % 3 === 0) {
+    if (starterComplete && activations % 3 === 0) {
       reverseAdjacentConveyors((activations / 3 - 1) % mechanisms.length);
       shake = 10;
     }
@@ -194,7 +206,7 @@
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, W, H);
 
-    ctx.fillStyle = "#0d2632";
+    ctx.fillStyle = "#102735";
     ctx.beginPath();
     ctx.moveTo(0, 270);
     ctx.lineTo(130, 165);
@@ -207,6 +219,26 @@
     ctx.lineTo(960, 540);
     ctx.lineTo(0, 540);
     ctx.fill();
+
+    ctx.fillStyle = "#071219";
+    ctx.beginPath();
+    ctx.moveTo(0, 355);
+    ctx.lineTo(105, 302);
+    ctx.lineTo(220, 350);
+    ctx.lineTo(335, 270);
+    ctx.lineTo(470, 336);
+    ctx.lineTo(590, 285);
+    ctx.lineTo(735, 355);
+    ctx.lineTo(860, 290);
+    ctx.lineTo(960, 330);
+    ctx.lineTo(960, 540);
+    ctx.lineTo(0, 540);
+    ctx.fill();
+
+    ctx.fillStyle = "rgba(112,244,255,.035)";
+    for (let x = 22; x < W; x += 84) {
+      ctx.fillRect(x, 112 + (x % 3) * 20, 1, 180);
+    }
 
     ctx.strokeStyle = "rgba(112,244,255,.12)";
     ctx.lineWidth = 1;
@@ -232,6 +264,13 @@
     ctx.moveTo(60, 88);
     ctx.quadraticCurveTo(480, 73 + sway, 900, 95);
     ctx.stroke();
+
+    ctx.fillStyle = "#7f9ba6";
+    ctx.fillRect(52, 76, 16, 22);
+    ctx.fillRect(892, 82, 16, 22);
+    ctx.fillStyle = "#d5edf2";
+    ctx.fillRect(58, 80, 4, 4);
+    ctx.fillRect(898, 86, 4, 4);
   }
 
   function drawPlatforms() {
@@ -256,8 +295,10 @@
     mechanisms.forEach((mechanism) => {
       ctx.save();
       ctx.translate(mechanism.x, mechanism.y);
-      ctx.strokeStyle = mechanism.mapped ? "#70f4ff" : "#e58d45";
-      ctx.fillStyle = mechanism.mapped ? "#1b5d67" : "#40251b";
+      const usable = mechanism.active && !mechanism.mapped;
+      ctx.globalAlpha = mechanism.active ? 1 : .28;
+      ctx.strokeStyle = mechanism.mapped ? "#70f4ff" : usable ? "#cfffff" : "#8a5d45";
+      ctx.fillStyle = mechanism.mapped ? "#1b5d67" : usable ? "#153d47" : "#282126";
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.arc(0, 0, mechanism.r, 0, Math.PI * 2);
@@ -268,6 +309,17 @@
       ctx.stroke();
       ctx.fillStyle = mechanism.mapped ? "#70f4ff" : "#ffb347";
       ctx.fillRect(-3, -3, 6, 6);
+      if (usable) {
+        ctx.strokeStyle = "rgba(112,244,255,.28)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 27 + Math.sin(windPhase * 4) * 3, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = "rgba(112,244,255,.08)";
+        ctx.beginPath();
+        ctx.arc(0, 0, 30, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     });
   }
