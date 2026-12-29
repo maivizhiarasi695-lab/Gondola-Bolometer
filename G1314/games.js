@@ -24,13 +24,6 @@
   const W = 960;
   const H = 540;
   const gravity = 0.55;
-  const LEVEL2_TIME_LIMIT = 45;
-  const HAZARD_SCHEDULE = {
-    standby: 1.5,
-    warning: 2.0,
-    active: 2.5,
-    recovery: 3.0
-  };
   const keys = new Set();
   const sensorGridSize = 48;
   let running = false;
@@ -59,7 +52,6 @@
   let conveyorScroll = 0;
   let finishTimer = null;
   let toast = null;
-  let hazard = createOpeningHazard(1);
   const resetMechanismValues = [
     { x: 365, y: 365, r: 18, mapped: false, active: true, state: "idle", resetState: "idle", linked: [1], shape: "sheave" },
     { x: 613, y: 305, r: 18, mapped: false, active: false, state: "idle", resetState: "idle", linked: [2], shape: "bolometer" },
@@ -91,9 +83,80 @@
     { x: 305, y: 120, w: 120, h: 22, shape: "conveyor", state: "idle", resetState: "idle", conveyor: -1, directionReset: -1 },
     { x: 535, y: 120, w: 120, h: 22, shape: "conveyor", state: "idle", resetState: "idle", conveyor: 1, directionReset: 1 }
   ];
+  const LEVEL_CONFIGS = {
+    1: {
+      id: 1,
+      name: "CHAMBER SURVEY",
+      difficulty: "calm",
+      timeLimitSeconds: null,
+      maxActivations: 12,
+      reverseEvery: 3,
+      splitLanes: false,
+      darkChamberAlpha: 0,
+      conveyorBaseSpeed: 0.55,
+      windAmplitude: 0.38,
+      retryButtonLabel: "RETRY SURVEY",
+      hazard: null,
+      winningRoute: [
+        { x: 365, y: 365, note: "Map lower-left cable sheave" },
+        { x: 613, y: 305, note: "Map lower-right bolometer" },
+        { x: 220, y: 235, note: "Map mid-left cable sheave (3rd activation reverses conveyor)" },
+        { x: 718, y: 125, note: "Map upper-right bolometer" }
+      ],
+      mechanisms: resetMechanismValues,
+      platforms: resetPlatformValues
+    },
+    2: {
+      id: 2,
+      name: "DUAL-TARGET CHAMBER",
+      difficulty: "medium",
+      timeLimitSeconds: 36,
+      maxActivations: 9,
+      reverseEvery: 3,
+      splitLanes: true,
+      darkChamberAlpha: 0.68,
+      conveyorBaseSpeed: 0.65,
+      windAmplitude: 0.42,
+      retryButtonLabel: "RETRY LEVEL 2",
+      hazard: {
+        standby: 1.5,
+        warning: 1.8,
+        active: 2.6,
+        recovery: 2.4,
+        conveyorMultiplier: 2.5,
+        windMultiplier: 2.3
+      },
+      winningRoute: [
+        { x: 165, y: 320, lane: "left", note: "Map left-lane lower sheave (locks left lane)" },
+        { x: 365, y: 170, lane: "left", note: "Map left-lane upper bolometer" },
+        { x: 365, y: 170, lane: "switch", note: "3rd activation reverses conveyor[4] and switches lane to right" },
+        { x: 595, y: 170, lane: "right", note: "Map right-lane upper sheave" },
+        { x: 795, y: 320, lane: "right", note: "Map right-lane lower bolometer" }
+      ],
+      mechanisms: level2MechanismValues,
+      platforms: level2PlatformValues
+    }
+  };
+  let hazard = createOpeningHazard(1);
+
+  function getConfig(level = currentLevel) {
+    return LEVEL_CONFIGS[level] || LEVEL_CONFIGS[1];
+  }
+
+  function cloneLevelConfig(level = currentLevel) {
+    const cfg = getConfig(level);
+    return {
+      ...cfg,
+      hazard: cfg.hazard ? { ...cfg.hazard } : null,
+      winningRoute: cfg.winningRoute.map((step) => ({ ...step })),
+      mechanisms: cfg.mechanisms.map((mechanism) => ({ ...mechanism, linked: [...mechanism.linked] })),
+      platforms: cfg.platforms.map((platform) => ({ ...platform }))
+    };
+  }
 
   function createOpeningHazard(level) {
-    if (level !== 2) {
+    const cfg = getConfig(level);
+    if (!cfg.hazard) {
       return {
         phase: "off",
         phaseElapsed: 0,
@@ -109,7 +172,7 @@
     return {
       phase: "standby",
       phaseElapsed: 0,
-      phaseDuration: HAZARD_SCHEDULE.standby,
+      phaseDuration: cfg.hazard.standby,
       cycleCount: 0,
       blockedAttempts: 0,
       lastActionPhase: null,
@@ -125,7 +188,8 @@
 
   function updateHazardBanner() {
     if (!hazardBanner) return;
-    if (currentLevel !== 2) {
+    const cfg = getConfig();
+    if (!cfg.hazard) {
       hazardBanner.classList.add("hidden");
       hazardBanner.dataset.phase = "off";
       return;
@@ -134,12 +198,13 @@
     hazardBanner.dataset.phase = hazard.phase;
     const remaining = Math.max(0, hazard.phaseDuration - hazard.phaseElapsed);
     const ratio = hazard.phaseDuration > 0 ? Math.max(0, Math.min(1, remaining / hazard.phaseDuration)) : 0;
-    const windowLeft = Math.max(0, LEVEL2_TIME_LIMIT - elapsedSeconds);
+    const windowLeft = cfg.timeLimitSeconds !== null ? Math.max(0, cfg.timeLimitSeconds - elapsedSeconds) : null;
+    const windowTag = windowLeft !== null ? `${windowLeft}s` : "--";
     const phaseMeta = {
-      standby: { label: "STANDBY", cue: `SURGE INCOMING · WINDOW ${windowLeft}s` },
-      warning: { label: "WARNING", cue: `SURGE IMMINENT · ${windowLeft}s LEFT` },
+      standby: { label: "STANDBY", cue: `SURGE INCOMING · WINDOW ${windowTag}` },
+      warning: { label: "WARNING", cue: `SURGE IMMINENT · ${windowTag} LEFT` },
       active: { label: "ACTIVE", cue: "SENSOR JAMMED · BELTS SURGING" },
-      recovery: { label: "RECOVERY", cue: `CLEAR WINDOW · MAP NOW (${windowLeft}s)` }
+      recovery: { label: "RECOVERY", cue: `CLEAR WINDOW · MAP NOW (${windowTag})` }
     };
     const meta = phaseMeta[hazard.phase] || phaseMeta.standby;
     hazardPhaseLabel.textContent = meta.label;
@@ -149,7 +214,8 @@
   }
 
   function advanceHazard(dtSeconds) {
-    if (currentLevel !== 2 || dtSeconds <= 0) return;
+    const cfg = getConfig();
+    if (!cfg.hazard || dtSeconds <= 0) return;
     let remainingDt = dtSeconds;
     while (remainingDt > 0) {
       const timeToNext = hazard.phaseDuration - hazard.phaseElapsed;
@@ -161,22 +227,22 @@
         if (hazard.phase === "standby") {
           hazard.phase = "warning";
           hazard.phaseElapsed = 0;
-          hazard.phaseDuration = HAZARD_SCHEDULE.warning;
+          hazard.phaseDuration = cfg.hazard.warning;
           hazard.conveyorMultiplier = 1;
           hazard.windMultiplier = 1;
-          showToast("WARNING · SURGE IN 2.0s", "#ffb347", 1.15);
+          showToast(`WARNING · SURGE IN ${cfg.hazard.warning.toFixed(1)}s`, "#ffb347", 1.15);
         } else if (hazard.phase === "warning") {
           hazard.phase = "active";
           hazard.phaseElapsed = 0;
-          hazard.phaseDuration = HAZARD_SCHEDULE.active;
-          hazard.conveyorMultiplier = 2.4;
-          hazard.windMultiplier = 2.2;
+          hazard.phaseDuration = cfg.hazard.active;
+          hazard.conveyorMultiplier = cfg.hazard.conveyorMultiplier;
+          hazard.windMultiplier = cfg.hazard.windMultiplier;
           shake = Math.max(shake, 7);
           showToast("SURGE ACTIVE · SENSOR JAMMED", "#ff5b4d", 1.3);
         } else if (hazard.phase === "active") {
           hazard.phase = "recovery";
           hazard.phaseElapsed = 0;
-          hazard.phaseDuration = HAZARD_SCHEDULE.recovery;
+          hazard.phaseDuration = cfg.hazard.recovery;
           hazard.cycleCount += 1;
           hazard.conveyorMultiplier = 1;
           hazard.windMultiplier = 1;
@@ -184,10 +250,10 @@
         } else if (hazard.phase === "recovery") {
           hazard.phase = "warning";
           hazard.phaseElapsed = 0;
-          hazard.phaseDuration = HAZARD_SCHEDULE.warning;
+          hazard.phaseDuration = cfg.hazard.warning;
           hazard.conveyorMultiplier = 1;
           hazard.windMultiplier = 1;
-          showToast("WARNING · NEXT SURGE IN 2.0s", "#ffb347", 1.15);
+          showToast(`WARNING · NEXT SURGE IN ${cfg.hazard.warning.toFixed(1)}s`, "#ffb347", 1.15);
         } else {
           break;
         }
@@ -196,8 +262,9 @@
   }
 
   function nextReversePlatformIndices() {
-    if (!starterComplete || activations % 3 !== 2) return new Set();
-    const mechanismIndex = Math.floor(activations / 3) % mechanisms.length;
+    const cfg = getConfig();
+    if (!starterComplete || activations % cfg.reverseEvery !== cfg.reverseEvery - 1) return new Set();
+    const mechanismIndex = Math.floor(activations / cfg.reverseEvery) % mechanisms.length;
     return new Set(mechanisms[mechanismIndex].linked);
   }
 
@@ -206,12 +273,11 @@
       clearTimeout(finishTimer);
       finishTimer = null;
     }
-    currentLevel = level;
+    const cfg = getConfig(level);
+    currentLevel = cfg.id;
     player = { x: 78, y: 406, w: 28, h: 38, vx: 0, vy: 0, grounded: false, facing: 1 };
-    const platformConfig = level === 2 ? level2PlatformValues : resetPlatformValues;
-    const mechanismConfig = level === 2 ? level2MechanismValues : resetMechanismValues;
-    platforms = platformConfig.map((platform) => ({ ...platform }));
-    mechanisms = mechanismConfig.map((mechanism) => ({ ...mechanism, linked: [...mechanism.linked] }));
+    platforms = cfg.platforms.map((platform) => ({ ...platform }));
+    mechanisms = cfg.mechanisms.map((mechanism) => ({ ...mechanism, linked: [...mechanism.linked] }));
     particles = [];
     activations = 0;
     mapped = 0;
@@ -222,7 +288,7 @@
     wind = 0;
     conveyorScroll = 0;
     toast = null;
-    starterComplete = level === 2;
+    starterComplete = cfg.splitLanes;
     heatLevel = 0;
     marker = null;
     activationInputHeld = false;
@@ -230,25 +296,29 @@
     elapsedAccumulator = 0;
     level2Lane = null;
     level2LaneLock = false;
-    hazard = createOpeningHazard(level);
+    hazard = createOpeningHazard(currentLevel);
     heatReading.textContent = "HEAT --";
     windValue.textContent = "CALM";
     aim = { x: 620, y: 220 };
-    if (level === 2) {
+    if (cfg.splitLanes) {
       starterHint.classList.add("hidden");
     } else {
       starterHint.classList.remove("hidden");
     }
+    startButton.dataset.action = "start";
     updateHazardBanner();
     updateHud();
   }
 
   function updateHud() {
+    const cfg = getConfig();
     sourceCount.textContent = `${mapped} / ${mechanisms.length}`;
-    activationCount.textContent = activations;
+    activationCount.textContent = cfg.id === 1
+      ? activations
+      : `${activations} / ${cfg.maxActivations}`;
     progressFill.style.width = `${(mapped / mechanisms.length) * 100}%`;
-    elapsedTime.textContent = currentLevel === 2
-      ? `${formatElapsed(elapsedSeconds)} / ${formatElapsed(LEVEL2_TIME_LIMIT)}`
+    elapsedTime.textContent = cfg.timeLimitSeconds !== null
+      ? `${formatElapsed(elapsedSeconds)} / ${formatElapsed(cfg.timeLimitSeconds)}`
       : formatElapsed(elapsedSeconds);
   }
 
@@ -302,18 +372,20 @@
   }
 
   function finishGame() {
+    const cfg = getConfig();
     finishTimer = null;
     running = false;
     completed = true;
-    elapsedTime.textContent = currentLevel === 2
-      ? `${formatElapsed(elapsedSeconds)} / ${formatElapsed(LEVEL2_TIME_LIMIT)}`
+    elapsedTime.textContent = cfg.timeLimitSeconds !== null
+      ? `${formatElapsed(elapsedSeconds)} / ${formatElapsed(cfg.timeLimitSeconds)}`
       : formatElapsed(elapsedSeconds);
-    overlayTitle.textContent = currentLevel === 1 ? "CHAMBER MAP COMPLETE" : "DUAL-TARGET MAP COMPLETE";
-    overlayText.textContent = currentLevel === 1
+    overlayTitle.textContent = cfg.id === 1 ? "CHAMBER MAP COMPLETE" : "DUAL-TARGET MAP COMPLETE";
+    overlayText.textContent = cfg.id === 1
       ? `All hidden heat sources were mapped in ${activations} activations. The tramway remains stable despite the crosswind.`
-      : `Both split-lane targets were mapped in ${activations} activations (${hazard.cycleCount} surge cycle${hazard.cycleCount === 1 ? "" : "s"}, ${hazard.blockedAttempts} jammed) before the ${LEVEL2_TIME_LIMIT}s window closed.`;
+      : `Both split-lane targets were mapped in ${activations} / ${cfg.maxActivations} activations (${hazard.cycleCount} surge cycle${hazard.cycleCount === 1 ? "" : "s"}, ${hazard.blockedAttempts} jammed) before the ${cfg.timeLimitSeconds}s window closed.`;
     startButton.textContent = "RUN SURVEY AGAIN";
-    nextButton.hidden = currentLevel !== 1;
+    startButton.dataset.action = "retry";
+    nextButton.hidden = cfg.id !== 1;
     overlay.classList.remove("hidden");
   }
 
@@ -337,19 +409,18 @@
   }
 
   function openingArrangement(level = currentLevel) {
-    const platformConfig = level === 2 ? level2PlatformValues : resetPlatformValues;
-    const mechanismConfig = level === 2 ? level2MechanismValues : resetMechanismValues;
+    const cfg = getConfig(level);
     return {
-      level,
+      level: cfg.id,
       player: { x: 78, y: 406, w: 28, h: 38, vx: 0, vy: 0, grounded: false, facing: 1 },
-      platforms: platformConfig.map((platform) => ({ ...platform })),
-      mechanisms: mechanismConfig.map((mechanism) => ({ ...mechanism, linked: [...mechanism.linked] })),
+      platforms: cfg.platforms.map((platform) => ({ ...platform })),
+      mechanisms: cfg.mechanisms.map((mechanism) => ({ ...mechanism, linked: [...mechanism.linked] })),
       activations: 0,
       mapped: 0,
       elapsedSeconds: 0,
-      starterComplete: level === 2,
+      starterComplete: cfg.splitLanes,
       level2Lane: null,
-      hazard: createOpeningHazard(level),
+      hazard: createOpeningHazard(cfg.id),
       aim: { x: 620, y: 220 }
     };
   }
@@ -375,7 +446,7 @@
       )
     );
     if (!baseMatch) return false;
-    if (level !== 2) return true;
+    if (!getConfig(level).hazard) return true;
     return (
       level2Lane === null &&
       level2LaneLock === false &&
@@ -393,6 +464,7 @@
     startLevel2,
     openingArrangement,
     arrangementMatchesOpening,
+    getLevelConfig: cloneLevelConfig,
     getHeatLevel: () => heatLevel,
     getMarker: () => marker ? { ...marker } : null,
     getHud: hudSnapshot,
@@ -406,11 +478,15 @@
     getLevel: () => currentLevel,
     getLevel2Lane: () => level2Lane,
     getLevel2Constraint: level2ConstraintStatus,
-    getHazardState: () => ({
-      ...hazard,
-      phaseRemaining: Math.max(0, hazard.phaseDuration - hazard.phaseElapsed),
-      timeRemaining: currentLevel === 2 ? Math.max(0, LEVEL2_TIME_LIMIT - elapsedSeconds) : null
-    }),
+    getHazardState: () => {
+      const cfg = getConfig();
+      return {
+        ...hazard,
+        phaseRemaining: Math.max(0, hazard.phaseDuration - hazard.phaseElapsed),
+        timeRemaining: cfg.timeLimitSeconds !== null ? Math.max(0, cfg.timeLimitSeconds - elapsedSeconds) : null,
+        activationsRemaining: Math.max(0, cfg.maxActivations - activations)
+      };
+    },
     isRunning: () => running,
     isCompleted: () => completed,
     getActivationState: () => ({
@@ -567,24 +643,26 @@
       hazard.lastActionResult = "miss";
     }
 
-    if (starterComplete && activations % 3 === 0) {
-      reverseAdjacentConveyors((activations / 3 - 1) % mechanisms.length);
-      if (currentLevel === 2) switchLevel2Lane();
+    const cfg = getConfig();
+    if (starterComplete && activations % cfg.reverseEvery === 0) {
+      reverseAdjacentConveyors((activations / cfg.reverseEvery - 1) % mechanisms.length);
+      if (cfg.splitLanes) switchLevel2Lane();
       shake = 10;
-      const reversalNote = currentLevel === 2 && level2Lane
+      const reversalNote = cfg.splitLanes && level2Lane
         ? `CONVEYORS REVERSED · LANE: ${level2Lane.toUpperCase()}`
         : "CONVEYORS REVERSED";
       showToast(reversalNote, hazardBlocked ? "#ff5b4d" : "#ffb347", 1.35);
     }
 
     updateHud();
-    if (activations >= 12 && mapped < mechanisms.length) {
+    if (activations >= cfg.maxActivations && mapped < mechanisms.length) {
       running = false;
       overlayTitle.textContent = "SURVEY LIMIT REACHED";
-      overlayText.textContent = currentLevel === 2
-        ? "Failure: twelve activations were used before both split-lane targets were verified. Press R or Retry to restore Level 2."
-        : "Failure: twelve activations were used before all four hidden heat sources were verified. Press R or Retry to restore the opening arrangement.";
-      startButton.textContent = currentLevel === 2 ? "RETRY LEVEL 2" : "RETRY SURVEY";
+      overlayText.textContent = cfg.splitLanes
+        ? `Failure: ${cfg.maxActivations} activations were used before both split-lane targets were verified. Press R or Retry to restore Level ${cfg.id}.`
+        : `Failure: ${cfg.maxActivations} activations were used before all four hidden heat sources were verified. Press R or Retry to restore the opening arrangement.`;
+      startButton.textContent = cfg.retryButtonLabel;
+      startButton.dataset.action = "retry";
       nextButton.hidden = true;
       overlay.classList.remove("hidden");
       return;
@@ -595,8 +673,9 @@
   }
 
   function missionReason() {
-    if (mapped === mechanisms.length) return "Mission complete: all four hidden heat sources were verified.";
-    if (activations >= 12) return "Survey halted: twelve activations used before all sources were verified.";
+    const cfg = getConfig();
+    if (mapped === mechanisms.length) return `Mission complete: all ${mechanisms.length} hidden heat sources were verified.`;
+    if (activations >= cfg.maxActivations) return `Survey halted: ${cfg.maxActivations} activations used before all sources were verified.`;
     return "Survey reset: the chamber survey restarted from its opening arrangement.";
   }
 
@@ -618,13 +697,15 @@
 
   function update(dt) {
     if (!running) return;
+    const cfg = getConfig();
     const step = Math.min(dt / 16.667, 2);
     const dtSeconds = (step * 16.667) / 1000;
-    if (currentLevel === 2 && finishTimer === null && elapsedSeconds >= LEVEL2_TIME_LIMIT && mapped < mechanisms.length) {
+    if (cfg.timeLimitSeconds !== null && finishTimer === null && elapsedSeconds >= cfg.timeLimitSeconds && mapped < mechanisms.length) {
       running = false;
       overlayTitle.textContent = "TIMING WINDOW CLOSED";
-      overlayText.textContent = `Failure: the split-lane survey exceeded the tighter ${LEVEL2_TIME_LIMIT}-second timing window. Press R or Retry to restart Level 2.`;
-      startButton.textContent = "RETRY LEVEL 2";
+      overlayText.textContent = `Failure: the split-lane survey exceeded the tighter ${cfg.timeLimitSeconds}-second timing window. Press R or Retry to restart Level ${cfg.id}.`;
+      startButton.textContent = cfg.retryButtonLabel;
+      startButton.dataset.action = "retry";
       nextButton.hidden = true;
       overlay.classList.remove("hidden");
       return;
@@ -635,13 +716,13 @@
       elapsedAccumulator %= 1000;
       updateHud();
     }
-    if (currentLevel === 2 && finishTimer === null) {
+    if (cfg.hazard && finishTimer === null) {
       advanceHazard(dtSeconds);
       updateHazardBanner();
     }
     updateHeatReading();
     windPhase += 0.018 * step * hazard.windMultiplier;
-    wind = Math.sin(windPhase) * 0.38 * hazard.windMultiplier;
+    wind = Math.sin(windPhase) * cfg.windAmplitude * hazard.windMultiplier;
     windValue.textContent = hazard.phase === "active"
       ? "GUST"
       : Math.abs(wind) > .28 ? "SWAY" : "CALM";
@@ -668,7 +749,7 @@
         player.y = platform.y - player.h;
         player.vy = 0;
         player.grounded = true;
-        player.x += platform.conveyor * 0.55 * hazard.conveyorMultiplier * step;
+        player.x += platform.conveyor * cfg.conveyorBaseSpeed * hazard.conveyorMultiplier * step;
       }
     });
 
@@ -816,9 +897,10 @@
   }
 
   function drawDarkChamberShroud() {
-    if (currentLevel !== 2 || hazard.phase !== "active") return;
+    const cfg = getConfig();
+    if (!cfg.hazard || hazard.phase !== "active" || cfg.darkChamberAlpha <= 0) return;
     ctx.save();
-    ctx.fillStyle = "rgba(3, 6, 10, 0.62)";
+    ctx.fillStyle = `rgba(3, 6, 10, ${cfg.darkChamberAlpha})`;
     ctx.fillRect(0, 0, W, H);
     const playerCx = player.x + player.w / 2;
     const playerCy = player.y + player.h / 2;
@@ -985,10 +1067,11 @@
       ctx.stroke();
     }
     if (currentLevel === 2) {
+      const cfg = getConfig();
       ctx.fillStyle = level2Lane === "left" ? "#70f4ff" : level2Lane === "right" ? "#ffb347" : "#dceaf0";
       ctx.font = "700 13px Segoe UI";
       ctx.fillText(level2ConstraintStatus(), 18, H - 18);
-      if (activations % 3 === 2) {
+      if (activations % cfg.reverseEvery === cfg.reverseEvery - 1) {
         ctx.fillStyle = "#ffb347";
         ctx.font = "700 12px Segoe UI";
         ctx.fillText("NEXT ACT: REVERSES CONVEYOR + SWITCHES LANE", 18, H - 36);
@@ -1099,10 +1182,7 @@
   canvas.addEventListener("pointercancel", releaseSensorActivation);
   canvas.addEventListener("pointerleave", releaseSensorActivation);
   startButton.addEventListener("click", () => {
-    if (
-      completed ||
-      (!running && (startButton.textContent === "RETRY SURVEY" || startButton.textContent === "RETRY LEVEL 2"))
-    ) {
+    if (completed || (!running && startButton.dataset.action === "retry")) {
       retryGame();
       return;
     }
