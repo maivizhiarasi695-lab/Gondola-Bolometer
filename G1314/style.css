@@ -137,6 +137,9 @@ button {
   box-shadow: 5px 5px 0 #33717a;
 }
 button:hover { background: #b4fbff; transform: translate(-1px,-1px); }
+.overlay-actions { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }
+#nextButton { background: #ffb347; box-shadow: 5px 5px 0 #805d29; }
+#nextButton[hidden] { display: none; }
 
 footer { padding-top: 13px; color: var(--muted); font-size: 11px; letter-spacing: .08em; }
 footer b { color: #fff; }

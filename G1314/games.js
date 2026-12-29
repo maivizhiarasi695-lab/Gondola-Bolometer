@@ -5,6 +5,7 @@
   const ctx = canvas.getContext("2d");
   const overlay = document.getElementById("overlay");
   const startButton = document.getElementById("startButton");
+  const nextButton = document.getElementById("nextButton");
   const overlayTitle = document.getElementById("overlayTitle");
   const overlayText = document.getElementById("overlayText");
   const sourceCount = document.getElementById("sourceCount");
@@ -40,6 +41,7 @@
   let activationInputHeld = false;
   let elapsedSeconds = 0;
   let elapsedAccumulator = 0;
+  let currentLevel = 1;
   const resetMechanismValues = [
     { x: 365, y: 365, r: 18, mapped: false, active: true, state: "idle", resetState: "idle", linked: [1], shape: "sheave" },
     { x: 613, y: 305, r: 18, mapped: false, active: false, state: "idle", resetState: "idle", linked: [2], shape: "bolometer" },
@@ -55,11 +57,30 @@
     { x: 390, y: 205, w: 170, h: 22, shape: "conveyor", state: "idle", resetState: "idle", conveyor: 1, directionReset: 1 },
     { x: 650, y: 150, w: 145, h: 22, shape: "conveyor", state: "idle", resetState: "idle", conveyor: -1, directionReset: -1 }
   ];
+  const level2MechanismValues = [
+    { x: 165, y: 320, r: 18, mapped: false, active: true, state: "idle", resetState: "idle", linked: [4], shape: "sheave" },
+    { x: 365, y: 170, r: 18, mapped: false, active: true, state: "idle", resetState: "idle", linked: [5], shape: "bolometer" },
+    { x: 595, y: 170, r: 18, mapped: false, active: true, state: "idle", resetState: "idle", linked: [6], shape: "sheave" },
+    { x: 795, y: 320, r: 18, mapped: false, active: true, state: "idle", resetState: "idle", linked: [2], shape: "bolometer" }
+  ];
+  const level2PlatformValues = [
+    { x: 0, y: 446, w: 210, h: 94, shape: "conveyor", state: "idle", resetState: "idle", conveyor: 1, directionReset: 1 },
+    { x: 750, y: 446, w: 210, h: 94, shape: "conveyor", state: "idle", resetState: "idle", conveyor: -1, directionReset: -1 },
+    { x: 285, y: 355, w: 160, h: 24, shape: "conveyor", state: "idle", resetState: "idle", conveyor: -1, directionReset: -1 },
+    { x: 515, y: 355, w: 160, h: 24, shape: "conveyor", state: "idle", resetState: "idle", conveyor: 1, directionReset: 1 },
+    { x: 80, y: 250, w: 180, h: 22, shape: "conveyor", state: "idle", resetState: "idle", conveyor: 1, directionReset: 1 },
+    { x: 700, y: 250, w: 180, h: 22, shape: "conveyor", state: "idle", resetState: "idle", conveyor: -1, directionReset: -1 },
+    { x: 305, y: 120, w: 120, h: 22, shape: "conveyor", state: "idle", resetState: "idle", conveyor: -1, directionReset: -1 },
+    { x: 535, y: 120, w: 120, h: 22, shape: "conveyor", state: "idle", resetState: "idle", conveyor: 1, directionReset: 1 }
+  ];
 
-  function resetWorld() {
+  function resetWorld(level = currentLevel) {
+    currentLevel = level;
     player = { x: 78, y: 406, w: 28, h: 38, vx: 0, vy: 0, grounded: false, facing: 1 };
-    platforms = resetPlatformValues.map((platform) => ({ ...platform }));
-    mechanisms = resetMechanismValues.map((mechanism) => ({ ...mechanism, linked: [...mechanism.linked] }));
+    const platformConfig = level === 2 ? level2PlatformValues : resetPlatformValues;
+    const mechanismConfig = level === 2 ? level2MechanismValues : resetMechanismValues;
+    platforms = platformConfig.map((platform) => ({ ...platform }));
+    mechanisms = mechanismConfig.map((mechanism) => ({ ...mechanism, linked: [...mechanism.linked] }));
     particles = [];
     activations = 0;
     mapped = 0;
@@ -67,7 +88,7 @@
     sensorFlash = 0;
     shake = 0;
     windPhase = 0;
-    starterComplete = false;
+    starterComplete = level === 2;
     heatLevel = 0;
     marker = null;
     activationInputHeld = false;
@@ -116,19 +137,38 @@
     canvas.focus();
   }
 
+  function startLevel2() {
+    resetWorld(2);
+    running = true;
+    starterComplete = true;
+    mechanisms.forEach((mechanism) => { mechanism.active = true; });
+    starterHint.classList.add("hidden");
+    overlay.classList.add("hidden");
+    nextButton.hidden = true;
+    canvas.focus();
+  }
+
   function finishGame() {
     running = false;
     completed = true;
     elapsedTime.textContent = formatElapsed(elapsedSeconds);
-    overlayTitle.textContent = "CHAMBER MAP COMPLETE";
-    overlayText.textContent = `All hidden heat sources were mapped in ${activations} activations. The tramway remains stable despite the crosswind.`;
+    overlayTitle.textContent = currentLevel === 1 ? "CHAMBER MAP COMPLETE" : "DUAL-TARGET MAP COMPLETE";
+    overlayText.textContent = currentLevel === 1
+      ? `All hidden heat sources were mapped in ${activations} activations. The tramway remains stable despite the crosswind.`
+      : `Both split-lane targets were mapped in ${activations} activations before the tighter timing window closed.`;
     startButton.textContent = "RUN SURVEY AGAIN";
+    nextButton.hidden = currentLevel !== 1;
     overlay.classList.remove("hidden");
   }
 
   function retryGame() {
     const reason = missionReason();
-    resetWorld();
+    resetWorld(currentLevel);
+    if (currentLevel === 2) {
+      starterComplete = true;
+      mechanisms.forEach((mechanism) => { mechanism.active = true; });
+      starterHint.classList.add("hidden");
+    }
     running = true;
     overlayTitle.textContent = "SURVEY RESTARTED";
     overlayText.textContent = `${reason} The opening arrangement has been restored.`;
@@ -172,6 +212,7 @@
 
   window.G1314 = {
     resetWorld,
+    startLevel2,
     openingArrangement,
     arrangementMatchesOpening,
     getHeatLevel: () => heatLevel,
@@ -184,6 +225,7 @@
       aim: { ...aim }
     }),
     getRetryReason: retryReason,
+    getLevel: () => currentLevel,
     getActivationState: () => ({
       activations,
       mapped,
@@ -309,6 +351,15 @@
   function update(dt) {
     if (!running) return;
     const step = Math.min(dt / 16.667, 2);
+    if (currentLevel === 2 && elapsedSeconds >= 45 && mapped < mechanisms.length) {
+      running = false;
+      overlayTitle.textContent = "TIMING WINDOW CLOSED";
+      overlayText.textContent = "Failure: the split-lane survey exceeded the tighter 45-second timing window. Press R or Retry to restart Level 2.";
+      startButton.textContent = "RETRY LEVEL 2";
+      nextButton.hidden = true;
+      overlay.classList.remove("hidden");
+      return;
+    }
     elapsedAccumulator += dt;
     if (elapsedAccumulator >= 1000) {
       elapsedSeconds += Math.floor(elapsedAccumulator / 1000);
@@ -602,6 +653,7 @@
     }
     startGame();
   });
+  nextButton.addEventListener("click", startLevel2);
 
   resetWorld();
   requestAnimationFrame(frame);
