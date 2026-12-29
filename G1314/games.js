@@ -21,6 +21,8 @@
   const heatPanel = document.getElementById("heatPanel");
   const heatReading = document.getElementById("heatReading");
   const heatMeterFill = document.getElementById("heatMeterFill");
+  const muteButton = document.getElementById("muteButton");
+  const audioCueBadge = document.getElementById("audioCueBadge");
   const elapsedTime = document.getElementById("elapsedTime");
   const progressFill = document.getElementById("progressFill");
 
@@ -70,6 +72,21 @@
   let beamPulse = null;
   let invalidCue = null;
   let activationInputHeld = false;
+  let audioCtx = null;
+  let audioUnlocked = false;
+  let muted = loadInitialMute();
+  let lastAudioCue = null;
+  let audioCueCount = 0;
+  let audioCueLog = [];
+  let cueBadgeTimer = 0;
+  const CUE_LABELS = {
+    idle: "CUE --",
+    valid: "✓ LOCK CHIME",
+    warning: "▲ WARN TONE",
+    invalid: "✕ ERR BUZZ",
+    completion: "★ CLEAR CHORD",
+    victory: "★ FINAL CHORD"
+  };
   let elapsedSeconds = 0;
   let elapsedAccumulator = 0;
   let currentLevel = 1;
@@ -219,6 +236,168 @@
     };
   }
 
+  function loadInitialMute() {
+    try {
+      return typeof window.localStorage !== "undefined" && window.localStorage.getItem("g1314_muted") === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  function persistMute(value) {
+    try {
+      if (typeof window.localStorage !== "undefined") {
+        window.localStorage.setItem("g1314_muted", value ? "1" : "0");
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+  }
+
+  function updateMuteButton() {
+    if (!muteButton) return;
+    muteButton.setAttribute("aria-pressed", muted ? "true" : "false");
+    muteButton.textContent = muted ? "MUTED" : "SOUND ON";
+  }
+
+  function setMuted(value) {
+    muted = Boolean(value);
+    persistMute(muted);
+    updateMuteButton();
+    return muted;
+  }
+
+  function toggleMute() {
+    return setMuted(!muted);
+  }
+
+  function setCueBadge(kind, labelOverride = null, holdSeconds = 1.1) {
+    if (!audioCueBadge) return;
+    const dataCue = kind === "victory" ? "completion" : kind;
+    audioCueBadge.dataset.cue = dataCue;
+    audioCueBadge.textContent = labelOverride || CUE_LABELS[kind] || CUE_LABELS.idle;
+    cueBadgeTimer = holdSeconds;
+  }
+
+  function unlockAudio() {
+    audioUnlocked = true;
+    const AudioCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtor) return null;
+    if (!audioCtx) {
+      try {
+        audioCtx = new AudioCtor();
+      } catch {
+        audioCtx = null;
+        return null;
+      }
+    }
+    if (audioCtx && audioCtx.state === "suspended" && typeof audioCtx.resume === "function") {
+      try {
+        const res = audioCtx.resume();
+        if (res && typeof res.catch === "function") res.catch(() => {});
+      } catch {
+        // ignore resume failures
+      }
+    }
+    return audioCtx;
+  }
+
+  function scheduleTone(context, { type, startOffset, duration, freqStart, freqEnd, gainPeak, filterFreq }) {
+    const now = context.currentTime + startOffset;
+    const osc = context.createOscillator();
+    const gain = context.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freqStart, now);
+    if (freqEnd !== undefined && freqEnd !== freqStart) {
+      osc.frequency.exponentialRampToValueAtTime(freqEnd, now + duration);
+    }
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(gainPeak, now + Math.min(0.015, duration * 0.2));
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    let tail = gain;
+    if (filterFreq && typeof context.createBiquadFilter === "function") {
+      const filter = context.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(filterFreq, now);
+      osc.connect(filter);
+      filter.connect(gain);
+    } else {
+      osc.connect(gain);
+    }
+    tail.connect(context.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+
+  function cueDefinition(kind, options = {}) {
+    if (kind === "valid") {
+      return [
+        { type: "triangle", startOffset: 0, duration: 0.09, freqStart: 523.25, freqEnd: 523.25, gainPeak: 0.14 },
+        { type: "triangle", startOffset: 0.08, duration: 0.14, freqStart: 783.99, freqEnd: 783.99, gainPeak: 0.16 }
+      ];
+    }
+    if (kind === "warning") {
+      const urgent = Boolean(options.urgent);
+      return [
+        { type: "square", startOffset: 0, duration: 0.1, freqStart: urgent ? 392 : 330, freqEnd: urgent ? 392 : 330, gainPeak: 0.08, filterFreq: 950 },
+        { type: "square", startOffset: 0.13, duration: 0.12, freqStart: urgent ? 293.66 : 277.18, freqEnd: urgent ? 293.66 : 277.18, gainPeak: 0.09, filterFreq: 900 }
+      ];
+    }
+    if (kind === "invalid") {
+      return [
+        { type: "sawtooth", startOffset: 0, duration: 0.15, freqStart: 190, freqEnd: 128, gainPeak: 0.09, filterFreq: 680 }
+      ];
+    }
+    if (kind === "completion") {
+      const notes = options.final
+        ? [523.25, 659.25, 783.99, 1046.5]
+        : [523.25, 659.25, 783.99];
+      return notes.map((freq, index) => ({
+        type: index === notes.length - 1 ? "triangle" : "sine",
+        startOffset: index * 0.095,
+        duration: index === notes.length - 1 ? 0.24 : 0.14,
+        freqStart: freq,
+        freqEnd: freq,
+        gainPeak: 0.15
+      }));
+    }
+    return [];
+  }
+
+  function playCue(kind, options = {}) {
+    const badgeKey = kind === "completion" && options.final ? "victory" : kind;
+    const hold = kind === "completion" ? 0 : 1.1;
+    setCueBadge(badgeKey, options.urgent ? "▲ SURGE TONE" : null, hold);
+
+    let played = false;
+    const notes = cueDefinition(kind, options);
+    if (!muted && audioUnlocked && audioCtx && audioCtx.state !== "closed" && notes.length) {
+      try {
+        notes.forEach((note) => scheduleTone(audioCtx, note));
+        played = true;
+      } catch {
+        played = false;
+      }
+    }
+    const record = {
+      kind,
+      final: Boolean(options.final),
+      urgent: Boolean(options.urgent),
+      muted,
+      unlocked: audioUnlocked,
+      played,
+      noteCount: notes.length,
+      visualCue: audioCueBadge ? audioCueBadge.dataset.cue : badgeKey,
+      time: elapsedSeconds
+    };
+    lastAudioCue = record;
+    audioCueCount += 1;
+    audioCueLog.push(record);
+    if (audioCueLog.length > 40) audioCueLog.shift();
+    return record;
+  }
+
   function showToast(text, color = "#70f4ff", duration = 1.2) {
     toast = { text, color, life: duration, maxLife: duration };
   }
@@ -267,6 +446,7 @@
           hazard.phaseDuration = cfg.hazard.warning;
           hazard.conveyorMultiplier = 1;
           hazard.windMultiplier = 1;
+          playCue("warning");
           showToast(`WARNING · SURGE IN ${cfg.hazard.warning.toFixed(1)}s`, "#ffb347", 1.15);
         } else if (hazard.phase === "warning") {
           hazard.phase = "active";
@@ -275,6 +455,7 @@
           hazard.conveyorMultiplier = cfg.hazard.conveyorMultiplier;
           hazard.windMultiplier = cfg.hazard.windMultiplier;
           shake = Math.max(shake, 7);
+          playCue("warning", { urgent: true });
           showToast("SURGE ACTIVE · SENSOR JAMMED", "#ff5b4d", 1.3);
         } else if (hazard.phase === "active") {
           hazard.phase = "recovery";
@@ -290,6 +471,7 @@
           hazard.phaseDuration = cfg.hazard.warning;
           hazard.conveyorMultiplier = 1;
           hazard.windMultiplier = 1;
+          playCue("warning");
           showToast(`WARNING · NEXT SURGE IN ${cfg.hazard.warning.toFixed(1)}s`, "#ffb347", 1.15);
         } else {
           break;
@@ -374,6 +556,8 @@
       starterHint.classList.remove("hidden");
     }
     hideChecklist();
+    setCueBadge("idle", null, 0);
+    updateMuteButton();
     startButton.dataset.action = "start";
     updateHazardBanner();
     updateHud();
@@ -631,6 +815,7 @@
     if (cfg.id === 1) {
       stageProgress.level1Cleared = true;
       stageProgress.level1Summary = { activations, elapsedSeconds, cableSwayFalls };
+      playCue("completion", { final: false });
       showOutcome(
         "stage_clear",
         "CHAMBER MAP COMPLETE",
@@ -643,6 +828,7 @@
     }
     stageProgress.level2Cleared = true;
     stageProgress.level2Summary = { activations, elapsedSeconds, reversalCount, blockedAttempts: hazard.blockedAttempts, cableSwayFalls };
+    playCue("completion", { final: true });
     showOutcome(
       "final_victory",
       "FINAL VICTORY · BOTH STAGES CLEARED",
@@ -742,6 +928,18 @@
     getMarker: () => marker ? { ...marker } : null,
     getMarkers: () => markers.map((entry) => ({ ...entry })),
     isReducedMotion: () => reducedMotion,
+    isMuted: () => muted,
+    setMuted,
+    toggleMute,
+    getAudioState: () => ({
+      unlocked: audioUnlocked,
+      muted,
+      contextState: audioCtx ? audioCtx.state : "none",
+      lastCue: lastAudioCue ? { ...lastAudioCue } : null,
+      cueCount: audioCueCount,
+      cueLog: audioCueLog.map((entry) => ({ ...entry })),
+      visualCue: audioCueBadge ? audioCueBadge.dataset.cue : "idle"
+    }),
     getMotionState: () => ({
       reducedMotion,
       aim: { ...aim },
@@ -948,6 +1146,7 @@
       sensorFlash = 18;
       shake = reducedMotion ? 0 : 8;
       triggerInvalidCue("blocked", aim.x, aim.y);
+      playCue("invalid");
       spawnBurst(aim.x, aim.y, reducedMotion ? 6 : 16, "#ff5b4d");
       showToast("JAMMED! WAIT FOR RECOVERY", "#ff5b4d", 1.25);
     } else if (hit !== null) {
@@ -975,6 +1174,7 @@
           });
         }
         triggerSuccessCue(mechanism);
+        playCue("valid");
         spawnBurst(mechanism.x, mechanism.y, reducedMotion ? 8 : 24, "#4ef2c3");
         if (currentLevel === 2) {
           showToast(
@@ -994,18 +1194,21 @@
         sensorFlash = 16;
         shake = reducedMotion ? 0 : 6;
         triggerInvalidCue("wrong-lane", aim.x, aim.y);
+        playCue("invalid");
         showToast(`WRONG LANE · USE ${level2Lane.toUpperCase()}`, "#ffb347", 1.25);
       } else {
         if (marker) marker.verified = false;
         hazard.lastActionPhase = actionPhase;
         hazard.lastActionResult = "already-mapped";
         triggerInvalidCue("already-mapped", aim.x, aim.y);
+        playCue("invalid");
       }
     } else {
       if (marker) marker.verified = false;
       hazard.lastActionPhase = actionPhase;
       hazard.lastActionResult = "miss";
       triggerInvalidCue("miss", aim.x, aim.y);
+      playCue("invalid");
     }
 
     const cfg = getConfig();
@@ -1136,6 +1339,13 @@
       if (heatPanelTimer <= 0 && heatPanel) {
         heatPanelTimer = 0;
         heatPanel.dataset.state = "idle";
+      }
+    }
+    if (cueBadgeTimer > 0) {
+      cueBadgeTimer -= dtSeconds;
+      if (cueBadgeTimer <= 0) {
+        cueBadgeTimer = 0;
+        setCueBadge("idle", null, 0);
       }
     }
 
@@ -1715,11 +1925,13 @@
   }
 
   window.addEventListener("keydown", (event) => {
+    unlockAudio();
     if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space"].includes(event.code)) event.preventDefault();
     keys.add(event.code);
     if (event.code === "Space" && player && player.grounded && running) player.vy = -10.5;
     if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.code) && running) moveSensorAim(event.code);
     if (event.code === "KeyF" && !event.repeat) activateSensor();
+    if (event.code === "KeyM" && !event.repeat) toggleMute();
     if (event.code === "KeyR" && !event.repeat) retryGame();
   });
   window.addEventListener("keyup", (event) => {
@@ -1735,20 +1947,31 @@
     if (running) updateHeatReading();
   });
   canvas.addEventListener("pointerdown", (event) => {
+    unlockAudio();
     aim = pointerToCanvas(event);
     activateSensor();
   });
   canvas.addEventListener("pointerup", releaseSensorActivation);
   canvas.addEventListener("pointercancel", releaseSensorActivation);
   canvas.addEventListener("pointerleave", releaseSensorActivation);
+  if (muteButton) {
+    muteButton.addEventListener("click", () => {
+      unlockAudio();
+      toggleMute();
+    });
+  }
   startButton.addEventListener("click", () => {
+    unlockAudio();
     if (completed || (!running && startButton.dataset.action === "retry")) {
       retryGame();
       return;
     }
     startGame();
   });
-  nextButton.addEventListener("click", startLevel2);
+  nextButton.addEventListener("click", () => {
+    unlockAudio();
+    startLevel2();
+  });
 
   resetWorld();
   requestAnimationFrame(frame);

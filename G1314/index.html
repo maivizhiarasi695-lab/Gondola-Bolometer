@@ -17,11 +17,13 @@
         <span class="progress">SOURCES <strong id="sourceCount">0 / 4</strong><div class="progress-track"><div id="progressFill" class="progress-fill"></div></div></span>
         <span>ACTIVATIONS <strong id="activationCount">0</strong></span>
         <span>TIME <strong id="elapsedTime">00:00</strong></span>
+        <button id="muteButton" class="mute-button" type="button" aria-pressed="false" title="Toggle sound cues (M)">SOUND ON</button>
       </div>
     </header>
 
     <section class="canvas-wrap">
       <canvas id="game" width="960" height="540" tabindex="0" aria-label="G1314 platformer game"></canvas>
+      <div id="audioCueBadge" class="cue-badge" data-cue="idle" aria-live="polite">CUE --</div>
       <div id="heatPanel" class="heat-panel" data-state="idle">
         <div id="heatReading" class="heat-reading" aria-live="polite">HEAT --</div>
         <div class="heat-meter-track"><div id="heatMeterFill" class="heat-meter-fill"></div></div>
@@ -58,6 +60,7 @@
       <span><b>MOUSE</b> AIM / SWEEP</span>
       <span><b>ARROWS</b> SENSOR GRID</span>
       <span><b>CLICK / F</b> ACTIVATE</span>
+      <span><b>M</b> MUTE</span>
       <span><b>R</b> RETRY</span>
       <span class="wind">CROSSWIND <b id="windValue">CALM</b></span>
     </footer>

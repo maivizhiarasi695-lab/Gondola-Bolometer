@@ -119,3 +119,24 @@ Verified via automated Node VM simulation (`verify_motion.mjs`, plus `verify_goa
 3. Aligned circular collision: old square corner `(365+17, 365+17)` (`dist = 24.04 > 18`) misses with invalid cue and `spinVelocity === 0`; inner point `(365+12, 365+12)` (`dist = 16.97 <= 18`) hits with `spinVelocity > 0.4`, expanding success ring, beam pulse, and rotating sheave angle.
 4. Multiple placed markers retained and verified individually across Level 1 (miss + hit) and Level 2 (verified + `wrongLane`).
 5. Reduced motion snaps `visualAim` immediately, keeps `spinVelocity === 0` and `angle === 0` after activation, and supports live runtime toggling back to normal motion.
+
+## Sound Cues & Mute Toggle
+
+Original procedural Web Audio cues (no external audio assets) initialized lazily **only after user input** (`pointerdown`, `keydown`, or button click):
+
+- **Valid action** (`valid`): rising 2-note `triangle` fifth (`523.25 Hz → 783.99 Hz`), visual equivalent `#audioCueBadge[data-cue="valid"]` (`✓ LOCK CHIME`) plus expanding mint/cyan ring and sheave spin-up.
+- **Warning** (`warning`): 2-blip low-passed `square` pulse (`330 Hz → 277.18 Hz`; surge variant `392 Hz → 293.66 Hz`), visual equivalent `#audioCueBadge[data-cue="warning"]` (`▲ WARN TONE` / `▲ SURGE TONE`) plus amber/red hazard banner and frame.
+- **Invalid action** (`invalid`): short descending low-passed `sawtooth` buzz (`190 Hz → 128 Hz`), visual equivalent `#audioCueBadge[data-cue="invalid"]` (`✕ ERR BUZZ`) plus dashed coral/amber X recoil cue.
+- **Completion** (`completion`): ascending major arpeggio — 3 notes on Stage 1 clear (`★ CLEAR CHORD`), 4 notes with octave on Final Victory (`★ FINAL CHORD`), visual equivalent `#audioCueBadge[data-cue="completion"]` plus overlay checklist.
+
+Controls: click `SOUND ON` / `MUTED` (`#muteButton`) or press `M` to toggle mute. Mute preference persists across restarts via `localStorage` (`g1314_muted`).
+
+### Sound Cue Verification
+
+Verified via automated Node VM simulation with a `MockAudioContext` (`verify_audio.mjs`, plus `verify_motion.mjs`, `verify_goal.mjs`, and `verify_tuning.mjs`, 2026-12-29):
+
+1. Fresh load creates no `AudioContext` (`unlocked === false`, `contextState === "none"`).
+2. First gesture (`START SURVEY`) unlocks and resumes `AudioContext`.
+3. Confirmed distinct waveforms/contours/note counts for `valid` (`triangle`, rising 2-note), `warning` (`square`, stepping-down 2-blip), `invalid` (`sawtooth`, descending 1-note), and `completion` (3-note Stage 1 / 4-note Final Victory).
+4. **Full muted two-stage run**: toggled mute via `#muteButton` (`aria-pressed="true"`, `MUTED`), reset and completed both Stage 1 and Stage 2 while triggering `invalid`, `valid`, `warning`, and `completion` — **0 oscillators played** while all 4 visual cue equivalents fired cleanly (`✓ LOCK CHIME`, `▲ WARN TONE`, `✕ ERR BUZZ`, `★ FINAL CHORD`).
+5. Verified `M` shortcut toggles mute back off and updates `localStorage`.

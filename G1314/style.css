@@ -43,8 +43,27 @@ h1 { font-size: clamp(24px, 4vw, 42px); letter-spacing: .12em; line-height: 1; }
 h2 { font-size: 30px; letter-spacing: .04em; }
 .eyebrow { color: var(--cyan); font-size: 11px; letter-spacing: .18em; font-weight: 800; margin-bottom: 7px; }
 
-.status { display: flex; gap: 22px; color: var(--muted); font-size: 12px; letter-spacing: .12em; }
+.status { display: flex; align-items: center; gap: 22px; color: var(--muted); font-size: 12px; letter-spacing: .12em; }
 .status strong { display: block; color: #fff; font-size: 18px; letter-spacing: normal; margin-top: 3px; }
+.mute-button {
+  padding: 7px 11px;
+  font-size: 10px;
+  letter-spacing: .12em;
+  background: #17303c;
+  color: #cdebf1;
+  border: 1px solid #456c7d;
+  box-shadow: none;
+  white-space: nowrap;
+}
+.mute-button:hover {
+  background: #234656;
+  transform: none;
+}
+.mute-button[aria-pressed="true"] {
+  background: #2a2024;
+  border-color: #ff8b80;
+  color: #ffb3aa;
+}
 .status .progress { width: 92px; }
 .progress-track {
   height: 5px;
@@ -210,6 +229,41 @@ canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
   to { box-shadow: 0 0 30px rgba(255, 91, 77, .85); }
 }
 
+.cue-badge {
+  position: absolute;
+  right: 12px;
+  bottom: 62px;
+  min-width: 124px;
+  padding: 5px 10px;
+  border-left: 3px solid #456476;
+  background: rgba(5, 18, 24, .88);
+  color: #89a5b3;
+  font: 800 10px "Segoe UI", sans-serif;
+  letter-spacing: .1em;
+  pointer-events: none;
+  transition: border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+.cue-badge[data-cue="valid"] {
+  border-left-color: #4ef2c3;
+  color: #4ef2c3;
+  box-shadow: 0 0 12px rgba(78, 242, 195, .38);
+}
+.cue-badge[data-cue="warning"] {
+  border-left-color: #ffb347;
+  color: #ffb347;
+  box-shadow: 0 0 12px rgba(255, 179, 71, .4);
+}
+.cue-badge[data-cue="invalid"] {
+  border-left-color: #ff5b4d;
+  color: #ff8b80;
+  box-shadow: 0 0 12px rgba(255, 91, 77, .42);
+}
+.cue-badge[data-cue="completion"] {
+  border-left-color: #70f4ff;
+  color: #b4fbff;
+  box-shadow: 0 0 16px rgba(112, 244, 255, .5);
+}
+
 .heat-panel {
   position: absolute;
   right: 12px;
@@ -357,7 +411,8 @@ footer b { color: #fff; }
   .hazard-fill,
   .progress-fill,
   .heat-panel,
-  .heat-meter-fill {
+  .heat-meter-fill,
+  .cue-badge {
     transition: none;
   }
 }
