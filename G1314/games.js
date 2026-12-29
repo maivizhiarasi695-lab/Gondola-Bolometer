@@ -1435,6 +1435,7 @@
         player.x += platform.conveyor * cfg.conveyorBaseSpeed * hazard.conveyorMultiplier * step;
       }
     });
+    player.x = Math.max(0, Math.min(W - player.w, player.x));
 
     if (player.y > H + 80) {
       cableSwayFalls += 1;

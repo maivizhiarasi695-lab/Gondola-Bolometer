@@ -160,3 +160,32 @@ Verified via automated Node VM simulation (`verify_flow.mjs`, plus `verify_audio
 
 1. Exercised full path `opening → START → Level 1 (keyboard movement/grid/F + mouse) → loss → RETRY SURVEY → win → NEXT → Level 2 → loss → RETRY LEVEL 2 (preserves Stage 1) → KeyR instant restart → Final Victory → PLAY AGAIN (restores Level 1 + tutorial)`.
 2. Repeated 3 additional full cycles mixing Level 2 losses (`#playAgainButton`) and victories (`#startButton`) across `6,921` simulated frames — confirmed `loopStartCount === 1` and `pendingRafs === 1` on every single transition.
+
+## Sequential Regression Tests (`L1 → L2`)
+
+Full automated regression run (`verify_regression.mjs`, plus re-runs of `verify_flow.mjs`, `verify_audio.mjs`, `verify_motion.mjs`, `verify_goal.mjs`, and `verify_tuning.mjs`, 2026-12-29):
+
+### Regression Found & Fixed
+- **Post-conveyor horizontal boundary clamp (`G1314/games.js`)**: conveyor push ran *after* `player.x` was clamped to `[0, W - player.w]`, allowing `player.x` to drift to `0.549` (or off-screen under reversed/surging conveyors). Added a final clamp immediately after the platform collision/conveyor loop.
+
+### Actual Recorded Results (14 / 14 PASS)
+1. **Fresh load**: L1 opening overlay, tutorial visible, `#hazardBanner` hidden, audio locked (`unlocked: false`), `1` `rAF` loop.
+2. **Input hold/release guards**: scaled `0.5x` canvas pointer mapping, double `pointerdown` and `KeyF` repeat (`repeat: true`) blocked, `pointerleave` cleanly resets hold.
+3. **Boundary clamping & jump**: aim clamped to `[0..960, 0..540]`; player clamped inside `[0, W - player.w]` even with conveyor push; `Space` jump rises upward.
+4. **Large `dt` clamp**: `5000ms` single frame clamped safely (`dt <= 100ms`) with no crash or extra loop.
+5. **Restart #1 (`KeyR` mid-Level 1)**: restored opening L1 state, tutorial visible, `0 / 4`, `0` activations.
+6. **Circular hitbox boundary (`r = 18`)**: `dist = 18.01` missed (`verified: false`); `dist = 18.00` exact edge hit (`verified: true`) and dismissed starter hint.
+7. **Stage 1 sequential clear**: `4 / 4` in `5` activations (`1` boundary miss + mixed pointer/`KeyF`), `reversalCount = 1`, spam click during `650ms` delay blocked, `1` result shown.
+8. **L2 near-win timeout failure**: `3 / 4` mapped → `TIMING WINDOW CLOSED` naming `RIGHT (795, 320)`, `PLAY AGAIN` visible, `1` result shown.
+9. **L2 3rd-activation during active surge**: shot jammed (`blockedAttempts = 1`) while still reversing `platforms[4]` and switching lane to `right`.
+10. **Restart #2 (`KeyR` mid-surge in Level 2)**: restored L2 opening state, `standby` phase, `0` blocked, `0` cycles, `level2Lane = null`, `stage1Cleared` preserved.
+11. **L2 valid victory (after 4 misses + 2 reversals)**: `4 / 4` in `8 / 9` activations, all `7` mandatory checks `PASS`, `FINAL VICTORY · BOTH STAGES CLEARED`.
+12. **Restart #3 (`PLAY AGAIN`)**: restored Level 1 + tutorial, cleared `stage1Cleared` / `stage2Cleared`, `1` `rAF` loop.
+13. **L1 activation limit failure**: `12 / 12` → `SURVEY LIMIT REACHED` naming unmapped `(365, 365)`.
+14. **L2 exact `9 / 9` clutch win**: mapping 4th source on activation `9 / 9` awarded `FINAL VICTORY` (not limit failure).
+- All 6 suites passed (`oscillators = 109`, `loopStartCount = 1`, `pendingRafs = 1`).
+
+### Unrun Checks (Not Executed in This Environment)
+- **Live browser visual/rendering pass (Chrome/Edge)**: unrun because Chrome remote debugging was unavailable (`DevToolsActivePort` missing).
+- **Physical Web Audio speaker output**: unrun; verified structurally via `MockAudioContext` oscillator/filter/envelope logs.
+- **Mobile / touch device gestures & responsive viewport layout**: unrun; canvas scaling math was verified with a mocked `0.5x` `getBoundingClientRect()`.
