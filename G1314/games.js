@@ -12,6 +12,8 @@
   const windValue = document.getElementById("windValue");
   const starterHint = document.getElementById("starterHint");
   const heatReading = document.getElementById("heatReading");
+  const elapsedTime = document.getElementById("elapsedTime");
+  const progressFill = document.getElementById("progressFill");
 
   const W = 960;
   const H = 540;
@@ -36,6 +38,8 @@
   let heatLevel = 0;
   let marker = null;
   let activationInputHeld = false;
+  let elapsedSeconds = 0;
+  let elapsedAccumulator = 0;
   const resetMechanismValues = [
     { x: 365, y: 365, r: 18, mapped: false, active: true, state: "idle", resetState: "idle", linked: [1], shape: "sheave" },
     { x: 613, y: 305, r: 18, mapped: false, active: false, state: "idle", resetState: "idle", linked: [2], shape: "bolometer" },
@@ -67,6 +71,8 @@
     heatLevel = 0;
     marker = null;
     activationInputHeld = false;
+    elapsedSeconds = 0;
+    elapsedAccumulator = 0;
     heatReading.textContent = "HEAT --";
     aim = { x: 620, y: 220 };
     starterHint.classList.remove("hidden");
@@ -76,6 +82,23 @@
   function updateHud() {
     sourceCount.textContent = `${mapped} / ${mechanisms.length}`;
     activationCount.textContent = activations;
+    progressFill.style.width = `${(mapped / mechanisms.length) * 100}%`;
+    elapsedTime.textContent = formatElapsed(elapsedSeconds);
+  }
+
+  function hudSnapshot() {
+    return {
+      sources: `${mapped} / ${mechanisms.length}`,
+      activations,
+      elapsed: formatElapsed(elapsedSeconds),
+      progress: mapped / mechanisms.length
+    };
+  }
+
+  function formatElapsed(seconds) {
+    const minutes = Math.floor(seconds / 60);
+    const remainder = seconds % 60;
+    return `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
   }
 
   function pointerToCanvas(event) {
@@ -96,6 +119,7 @@
   function finishGame() {
     running = false;
     completed = true;
+    elapsedTime.textContent = formatElapsed(elapsedSeconds);
     overlayTitle.textContent = "CHAMBER MAP COMPLETE";
     overlayText.textContent = `All hidden heat sources were mapped in ${activations} activations. The tramway remains stable despite the crosswind.`;
     startButton.textContent = "RUN SURVEY AGAIN";
@@ -137,6 +161,7 @@
     arrangementMatchesOpening,
     getHeatLevel: () => heatLevel,
     getMarker: () => marker ? { ...marker } : null,
+    getHud: hudSnapshot,
     getActivationState: () => ({
       activations,
       mapped,
@@ -248,6 +273,12 @@
   function update(dt) {
     if (!running) return;
     const step = Math.min(dt / 16.667, 2);
+    elapsedAccumulator += dt;
+    if (elapsedAccumulator >= 1000) {
+      elapsedSeconds += Math.floor(elapsedAccumulator / 1000);
+      elapsedAccumulator %= 1000;
+      elapsedTime.textContent = formatElapsed(elapsedSeconds);
+    }
     updateHeatReading();
     windPhase += 0.018 * step;
     wind = Math.sin(windPhase) * 0.38;

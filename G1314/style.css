@@ -45,6 +45,19 @@ h2 { font-size: 30px; letter-spacing: .04em; }
 
 .status { display: flex; gap: 22px; color: var(--muted); font-size: 12px; letter-spacing: .12em; }
 .status strong { display: block; color: #fff; font-size: 18px; letter-spacing: normal; margin-top: 3px; }
+.status .progress { width: 92px; }
+.progress-track {
+  height: 5px;
+  margin-top: 5px;
+  overflow: hidden;
+  background: #25404c;
+}
+.progress-fill {
+  width: 0;
+  height: 100%;
+  background: var(--cyan);
+  transition: width 180ms ease;
+}
 
 .canvas-wrap {
   position: relative;
