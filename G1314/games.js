@@ -62,6 +62,14 @@
     activationCount.textContent = activations;
   }
 
+  function pointerToCanvas(event) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (event.clientX - rect.left) * W / rect.width,
+      y: (event.clientY - rect.top) * H / rect.height
+    };
+  }
+
   function startGame() {
     resetWorld();
     running = true;
@@ -330,10 +338,8 @@
     if (event.code === "KeyF") activateSensor();
   });
   window.addEventListener("keyup", (event) => keys.delete(event.code));
-  canvas.addEventListener("mousemove", (event) => {
-    const rect = canvas.getBoundingClientRect();
-    aim.x = (event.clientX - rect.left) * W / rect.width;
-    aim.y = (event.clientY - rect.top) * H / rect.height;
+  canvas.addEventListener("pointermove", (event) => {
+    aim = pointerToCanvas(event);
   });
   canvas.addEventListener("mousedown", activateSensor);
   startButton.addEventListener("click", startGame);
