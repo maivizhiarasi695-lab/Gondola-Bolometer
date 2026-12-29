@@ -42,6 +42,8 @@
   let elapsedSeconds = 0;
   let elapsedAccumulator = 0;
   let currentLevel = 1;
+  let level2Lane = null;
+  let level2LaneLock = false;
   const resetMechanismValues = [
     { x: 365, y: 365, r: 18, mapped: false, active: true, state: "idle", resetState: "idle", linked: [1], shape: "sheave" },
     { x: 613, y: 305, r: 18, mapped: false, active: false, state: "idle", resetState: "idle", linked: [2], shape: "bolometer" },
@@ -94,6 +96,8 @@
     activationInputHeld = false;
     elapsedSeconds = 0;
     elapsedAccumulator = 0;
+    level2Lane = null;
+    level2LaneLock = false;
     heatReading.textContent = "HEAT --";
     aim = { x: 620, y: 220 };
     starterHint.classList.remove("hidden");
@@ -105,6 +109,12 @@
     activationCount.textContent = activations;
     progressFill.style.width = `${(mapped / mechanisms.length) * 100}%`;
     elapsedTime.textContent = formatElapsed(elapsedSeconds);
+  }
+
+  function level2ConstraintStatus() {
+    return currentLevel === 2
+      ? `DUAL-LANE ${level2Lane ? level2Lane.toUpperCase() : "SELECT"}`
+      : "DUAL-LANE OFF";
   }
 
   function hudSnapshot() {
@@ -141,6 +151,8 @@
     resetWorld(2);
     running = true;
     starterComplete = true;
+    level2Lane = null;
+    level2LaneLock = false;
     mechanisms.forEach((mechanism) => { mechanism.active = true; });
     starterHint.classList.add("hidden");
     overlay.classList.add("hidden");
@@ -226,6 +238,8 @@
     }),
     getRetryReason: retryReason,
     getLevel: () => currentLevel,
+    getLevel2Lane: () => level2Lane,
+    getLevel2Constraint: level2ConstraintStatus,
     getActivationState: () => ({
       activations,
       mapped,
@@ -279,6 +293,22 @@
     return hit === -1 ? null : hit;
   }
 
+  function level2TargetRule(mechanism) {
+    if (currentLevel !== 2) return true;
+    const lane = mechanism.x < W / 2 ? "left" : "right";
+    if (level2Lane === null) {
+      level2Lane = lane;
+      level2LaneLock = true;
+      return true;
+    }
+    return lane === level2Lane;
+  }
+
+  function switchLevel2Lane() {
+    if (currentLevel !== 2 || level2Lane === null) return;
+    level2Lane = level2Lane === "left" ? "right" : "left";
+  }
+
   function activateSensor() {
     if (!running || activationInputHeld) return;
     activationInputHeld = true;
@@ -290,7 +320,8 @@
     shake = 4;
     if (hit !== null) {
       const mechanism = mechanisms[hit];
-      if (!mechanism.mapped) {
+      const targetAllowed = level2TargetRule(mechanism);
+      if (!mechanism.mapped && targetAllowed) {
         if (marker) marker.verified = true;
         mechanism.mapped = true;
         mechanism.state = "completed";
@@ -307,9 +338,15 @@
           particles.push({ x: mechanism.x, y: mechanism.y, vx: Math.cos(angle) * (1 + Math.random() * 3), vy: Math.sin(angle) * (1 + Math.random() * 3), life: 40 });
         }
       }
+      if (!targetAllowed) {
+        marker.verified = false;
+        sensorFlash = 16;
+        shake = 6;
+      }
     }
     if (starterComplete && activations % 3 === 0) {
       reverseAdjacentConveyors((activations / 3 - 1) % mechanisms.length);
+      if (currentLevel === 2) switchLevel2Lane();
       shake = 10;
     }
     updateHud();
@@ -575,6 +612,11 @@
     ctx.beginPath();
     ctx.arc(aim.x, aim.y, sensorFlash > 0 ? 7 : 4, 0, Math.PI * 2);
     ctx.fill();
+    if (currentLevel === 2) {
+      ctx.fillStyle = level2Lane === "left" ? "#70f4ff" : level2Lane === "right" ? "#ffb347" : "#dceaf0";
+      ctx.font = "700 13px Segoe UI";
+      ctx.fillText(level2ConstraintStatus(), 18, H - 18);
+    }
     if (marker) {
       ctx.strokeStyle = marker.verified ? "#70f4ff" : "#ff6f61";
       ctx.lineWidth = 2;
