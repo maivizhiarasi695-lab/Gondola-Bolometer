@@ -11,6 +11,7 @@
   const activationCount = document.getElementById("activationCount");
   const windValue = document.getElementById("windValue");
   const starterHint = document.getElementById("starterHint");
+  const heatReading = document.getElementById("heatReading");
 
   const W = 960;
   const H = 540;
@@ -32,6 +33,8 @@
   let mechanisms;
   let particles;
   let starterComplete = false;
+  let heatLevel = 0;
+  let marker = null;
   const resetMechanismValues = [
     { x: 365, y: 365, r: 18, mapped: false, active: true, state: "idle", resetState: "idle", linked: [1], shape: "sheave" },
     { x: 613, y: 305, r: 18, mapped: false, active: false, state: "idle", resetState: "idle", linked: [2], shape: "bolometer" },
@@ -60,6 +63,9 @@
     shake = 0;
     windPhase = 0;
     starterComplete = false;
+    heatLevel = 0;
+    marker = null;
+    heatReading.textContent = "HEAT --";
     aim = { x: 620, y: 220 };
     starterHint.classList.remove("hidden");
     updateHud();
@@ -124,7 +130,12 @@
     );
   }
 
-  window.G1314 = { openingArrangement, arrangementMatchesOpening };
+  window.G1314 = {
+    openingArrangement,
+    arrangementMatchesOpening,
+    getHeatLevel: () => heatLevel,
+    getMarker: () => marker ? { ...marker } : null
+  };
 
   function reverseAdjacentConveyors(index) {
     const target = mechanisms[index];
@@ -139,8 +150,31 @@
     return selected && mechanism.active ? "selected" : "idle";
   }
 
+  function nearestSourceDistance() {
+    const available = mechanisms.filter((mechanism) => mechanism.active && !mechanism.mapped);
+    if (!available.length) return Infinity;
+    return Math.min(...available.map((mechanism) => Math.hypot(aim.x - mechanism.x, aim.y - mechanism.y)));
+  }
+
+  function updateHeatReading() {
+    const distance = nearestSourceDistance();
+    heatLevel = distance === Infinity ? 0 : Math.max(0, Math.round(100 * (1 - distance / 420)));
+    heatReading.textContent = `HEAT ${String(heatLevel).padStart(3, "0")}°`;
+  }
+
+  function placeMarker() {
+    const nearest = mechanisms
+      .filter((mechanism) => mechanism.active)
+      .sort((a, b) => Math.hypot(aim.x - a.x, aim.y - a.y) - Math.hypot(aim.x - b.x, aim.y - b.y))[0];
+    if (!nearest) return false;
+    const distance = Math.hypot(aim.x - nearest.x, aim.y - nearest.y);
+    marker = { x: aim.x, y: aim.y, sourceX: nearest.x, sourceY: nearest.y, verified: distance <= nearest.r + 8 };
+    return marker.verified;
+  }
+
   function activateSensor() {
     if (!running) return;
+    placeMarker();
     const dx = aim.x - (player.x + player.w / 2);
     const dy = aim.y - (player.y + player.h / 2);
     const length = Math.hypot(dx, dy) || 1;
@@ -167,6 +201,7 @@
     if (hit !== null) {
       const mechanism = mechanisms[hit];
       if (!mechanism.mapped) {
+        if (marker) marker.verified = true;
         mechanism.mapped = true;
         mechanism.state = "completed";
         mapped += 1;
@@ -208,6 +243,7 @@
   function update(dt) {
     if (!running) return;
     const step = Math.min(dt / 16.667, 2);
+    updateHeatReading();
     windPhase += 0.018 * step;
     wind = Math.sin(windPhase) * 0.38;
     windValue.textContent = Math.abs(wind) > .28 ? "SWAY" : "CALM";
@@ -416,6 +452,20 @@
     ctx.beginPath();
     ctx.arc(aim.x, aim.y, sensorFlash > 0 ? 7 : 4, 0, Math.PI * 2);
     ctx.fill();
+    if (marker) {
+      ctx.strokeStyle = marker.verified ? "#70f4ff" : "#ff6f61";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(marker.x - 8, marker.y);
+      ctx.lineTo(marker.x + 8, marker.y);
+      ctx.moveTo(marker.x, marker.y - 8);
+      ctx.lineTo(marker.x, marker.y + 8);
+      ctx.stroke();
+      ctx.fillStyle = marker.verified ? "rgba(112,244,255,.16)" : "rgba(255,111,97,.16)";
+      ctx.beginPath();
+      ctx.arc(marker.x, marker.y, 14, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
