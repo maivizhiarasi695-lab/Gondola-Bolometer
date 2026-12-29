@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>G1314: Radiant Tramway</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="game-shell">
+    <header>
+      <div>
+        <p class="eyebrow">MOUNTAIN AERIAL TRAMWAY // SECTOR G1314</p>
+        <h1>RADIANT TRAMWAY</h1>
+      </div>
+      <div class="status" aria-live="polite">
+        <span>SOURCES <strong id="sourceCount">0 / 4</strong></span>
+        <span>ACTIVATIONS <strong id="activationCount">0</strong></span>
+      </div>
+    </header>
+
+    <section class="canvas-wrap">
+      <canvas id="game" width="960" height="540" aria-label="G1314 platformer game"></canvas>
+      <div id="overlay" class="overlay">
+        <div class="panel">
+          <p class="eyebrow">DARK CHAMBER SURVEY</p>
+          <h2 id="overlayTitle">Map the hidden heat.</h2>
+          <p id="overlayText">Use A/D or arrows to move, Space to jump, and aim the radiant sensor with the mouse. Click or press F to activate a cable sheave. Every third activation reverses adjacent conveyors.</p>
+          <button id="startButton" type="button">START SURVEY</button>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <span><b>A/D</b> MOVE</span>
+      <span><b>SPACE</b> JUMP</span>
+      <span><b>MOUSE</b> AIM</span>
+      <span><b>CLICK / F</b> ACTIVATE SENSOR</span>
+      <span class="wind">CROSSWIND <b id="windValue">CALM</b></span>
+    </footer>
+  </main>
+  <script src="games.js"></script>
+</body>
+</html>

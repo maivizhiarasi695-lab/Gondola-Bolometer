@@ -1,0 +1,343 @@
+(() => {
+  "use strict";
+
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const overlay = document.getElementById("overlay");
+  const startButton = document.getElementById("startButton");
+  const overlayTitle = document.getElementById("overlayTitle");
+  const overlayText = document.getElementById("overlayText");
+  const sourceCount = document.getElementById("sourceCount");
+  const activationCount = document.getElementById("activationCount");
+  const windValue = document.getElementById("windValue");
+
+  const W = 960;
+  const H = 540;
+  const gravity = 0.55;
+  const keys = new Set();
+  let running = false;
+  let completed = false;
+  let activations = 0;
+  let mapped = 0;
+  let lastTime = 0;
+  let aim = { x: 620, y: 220 };
+  let sensorFlash = 0;
+  let windPhase = 0;
+  let wind = 0;
+  let shake = 0;
+  let player;
+  let platforms;
+  let mechanisms;
+  let particles;
+
+  function resetWorld() {
+    player = { x: 78, y: 406, w: 28, h: 38, vx: 0, vy: 0, grounded: false, facing: 1 };
+    platforms = [
+      { x: 0, y: 446, w: 230, h: 94, conveyor: 1 },
+      { x: 270, y: 390, w: 190, h: 24, conveyor: 1 },
+      { x: 520, y: 330, w: 180, h: 24, conveyor: -1 },
+      { x: 755, y: 398, w: 205, h: 142, conveyor: 1 },
+      { x: 150, y: 260, w: 155, h: 22, conveyor: -1 },
+      { x: 390, y: 205, w: 170, h: 22, conveyor: 1 },
+      { x: 650, y: 150, w: 145, h: 22, conveyor: -1 }
+    ];
+    mechanisms = [
+      { x: 365, y: 365, r: 18, mapped: false, linked: [1] },
+      { x: 613, y: 305, r: 18, mapped: false, linked: [2] },
+      { x: 220, y: 235, r: 18, mapped: false, linked: [4] },
+      { x: 718, y: 125, r: 18, mapped: false, linked: [6] }
+    ];
+    particles = [];
+    activations = 0;
+    mapped = 0;
+    completed = false;
+    sensorFlash = 0;
+    shake = 0;
+    windPhase = 0;
+    updateHud();
+  }
+
+  function updateHud() {
+    sourceCount.textContent = `${mapped} / ${mechanisms.length}`;
+    activationCount.textContent = activations;
+  }
+
+  function startGame() {
+    resetWorld();
+    running = true;
+    overlay.classList.add("hidden");
+    canvas.focus();
+  }
+
+  function finishGame() {
+    running = false;
+    completed = true;
+    overlayTitle.textContent = "CHAMBER MAP COMPLETE";
+    overlayText.textContent = `All hidden heat sources were mapped in ${activations} activations. The tramway remains stable despite the crosswind.`;
+    startButton.textContent = "RUN SURVEY AGAIN";
+    overlay.classList.remove("hidden");
+  }
+
+  function reverseAdjacentConveyors(index) {
+    const target = mechanisms[index];
+    target.linked.forEach((platformIndex) => {
+      platforms[platformIndex].conveyor *= -1;
+    });
+  }
+
+  function activateSensor() {
+    if (!running) return;
+    const dx = aim.x - (player.x + player.w / 2);
+    const dy = aim.y - (player.y + player.h / 2);
+    const length = Math.hypot(dx, dy) || 1;
+    const ux = dx / length;
+    const uy = dy / length;
+    let hit = null;
+    let nearest = Infinity;
+
+    mechanisms.forEach((mechanism, index) => {
+      const mx = mechanism.x - (player.x + player.w / 2);
+      const my = mechanism.y - (player.y + player.h / 2);
+      const projection = mx * ux + my * uy;
+      const perpendicular = Math.abs(mx * uy - my * ux);
+      if (projection > 0 && projection < 470 && perpendicular < mechanism.r + 8 && projection < nearest) {
+        nearest = projection;
+        hit = index;
+      }
+    });
+
+    activations += 1;
+    sensorFlash = 12;
+    shake = 4;
+    if (hit !== null) {
+      const mechanism = mechanisms[hit];
+      if (!mechanism.mapped) {
+        mechanism.mapped = true;
+        mapped += 1;
+        for (let i = 0; i < 24; i += 1) {
+          const angle = Math.random() * Math.PI * 2;
+          particles.push({ x: mechanism.x, y: mechanism.y, vx: Math.cos(angle) * (1 + Math.random() * 3), vy: Math.sin(angle) * (1 + Math.random() * 3), life: 40 });
+        }
+      }
+    }
+    if (activations % 3 === 0) {
+      reverseAdjacentConveyors((activations / 3 - 1) % mechanisms.length);
+      shake = 10;
+    }
+    updateHud();
+    if (mapped === mechanisms.length) {
+      setTimeout(finishGame, 650);
+    }
+  }
+
+  function update(dt) {
+    if (!running) return;
+    const step = Math.min(dt / 16.667, 2);
+    windPhase += 0.018 * step;
+    wind = Math.sin(windPhase) * 0.38;
+    windValue.textContent = Math.abs(wind) > .28 ? "SWAY" : "CALM";
+
+    const direction = (keys.has("ArrowRight") || keys.has("KeyD") ? 1 : 0) - (keys.has("ArrowLeft") || keys.has("KeyA") ? 1 : 0);
+    player.vx = direction * 3.4;
+    if (direction) player.facing = direction;
+    player.vy += gravity * step;
+    player.x += (player.vx + wind) * step;
+    player.y += player.vy * step;
+    player.x = Math.max(0, Math.min(W - player.w, player.x));
+
+    player.grounded = false;
+    platforms.forEach((platform) => {
+      const previousBottom = player.y + player.h - player.vy * step;
+      if (
+        player.x + player.w > platform.x &&
+        player.x < platform.x + platform.w &&
+        previousBottom <= platform.y + 2 &&
+        player.y + player.h >= platform.y &&
+        player.vy >= 0
+      ) {
+        player.y = platform.y - player.h;
+        player.vy = 0;
+        player.grounded = true;
+        player.x += platform.conveyor * 0.55 * step;
+      }
+    });
+
+    if (player.y > H + 80) {
+      player.x = 78;
+      player.y = 406;
+      player.vx = 0;
+      player.vy = 0;
+    }
+    particles = particles.filter((particle) => {
+      particle.x += particle.vx * step;
+      particle.y += particle.vy * step;
+      particle.vy += .04 * step;
+      particle.life -= step;
+      return particle.life > 0;
+    });
+    sensorFlash = Math.max(0, sensorFlash - step);
+    shake = Math.max(0, shake - step);
+  }
+
+  function drawBackground() {
+    const gradient = ctx.createLinearGradient(0, 0, 0, H);
+    gradient.addColorStop(0, "#07131c");
+    gradient.addColorStop(1, "#02070b");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.fillStyle = "#0d2632";
+    ctx.beginPath();
+    ctx.moveTo(0, 270);
+    ctx.lineTo(130, 165);
+    ctx.lineTo(240, 250);
+    ctx.lineTo(340, 120);
+    ctx.lineTo(470, 230);
+    ctx.lineTo(610, 90);
+    ctx.lineTo(780, 220);
+    ctx.lineTo(960, 130);
+    ctx.lineTo(960, 540);
+    ctx.lineTo(0, 540);
+    ctx.fill();
+
+    ctx.strokeStyle = "rgba(112,244,255,.12)";
+    ctx.lineWidth = 1;
+    for (let x = 0; x < W; x += 48) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + 70, H);
+      ctx.stroke();
+    }
+  }
+
+  function drawCable() {
+    const sway = Math.sin(windPhase * 2) * 12;
+    ctx.strokeStyle = "#526a74";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(60, 85);
+    ctx.quadraticCurveTo(480, 70 + sway, 900, 92);
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(112,244,255,.28)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(60, 88);
+    ctx.quadraticCurveTo(480, 73 + sway, 900, 95);
+    ctx.stroke();
+  }
+
+  function drawPlatforms() {
+    platforms.forEach((platform) => {
+      ctx.fillStyle = "#1b333d";
+      ctx.fillRect(platform.x, platform.y, platform.w, platform.h);
+      ctx.fillStyle = "#5d7d89";
+      ctx.fillRect(platform.x, platform.y, platform.w, 4);
+      ctx.strokeStyle = platform.conveyor > 0 ? "#70f4ff" : "#ffb347";
+      ctx.lineWidth = 2;
+      for (let x = platform.x + 12; x < platform.x + platform.w - 4; x += 24) {
+        const offset = (platform.conveyor > 0 ? 1 : -1) * ((windPhase * 40) % 24);
+        ctx.beginPath();
+        ctx.moveTo(x + offset, platform.y + 13);
+        ctx.lineTo(x + 8 + offset, platform.y + 9);
+        ctx.stroke();
+      }
+    });
+  }
+
+  function drawMechanisms() {
+    mechanisms.forEach((mechanism) => {
+      ctx.save();
+      ctx.translate(mechanism.x, mechanism.y);
+      ctx.strokeStyle = mechanism.mapped ? "#70f4ff" : "#e58d45";
+      ctx.fillStyle = mechanism.mapped ? "#1b5d67" : "#40251b";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, mechanism.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, 7, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = mechanism.mapped ? "#70f4ff" : "#ffb347";
+      ctx.fillRect(-3, -3, 6, 6);
+      ctx.restore();
+    });
+  }
+
+  function drawPlayer() {
+    ctx.save();
+    ctx.translate(player.x + player.w / 2, player.y + player.h / 2);
+    ctx.fillStyle = "#d6f5f8";
+    ctx.fillRect(-12, -14, 24, 28);
+    ctx.fillStyle = "#70f4ff";
+    ctx.fillRect(-9, -10, 18, 6);
+    ctx.fillStyle = "#ffb347";
+    ctx.fillRect(player.facing > 0 ? 6 : -12, 4, 6, 8);
+    ctx.restore();
+  }
+
+  function drawSensor() {
+    const sx = player.x + player.w / 2;
+    const sy = player.y + player.h / 2;
+    ctx.save();
+    ctx.strokeStyle = sensorFlash > 0 ? "#ffffff" : "rgba(112,244,255,.72)";
+    ctx.lineWidth = sensorFlash > 0 ? 3 : 1;
+    ctx.setLineDash(sensorFlash > 0 ? [] : [7, 7]);
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(aim.x, aim.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#70f4ff";
+    ctx.beginPath();
+    ctx.arc(aim.x, aim.y, sensorFlash > 0 ? 7 : 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawParticles() {
+    particles.forEach((particle) => {
+      ctx.fillStyle = `rgba(112,244,255,${Math.max(0, particle.life / 40)})`;
+      ctx.fillRect(particle.x, particle.y, 3, 3);
+    });
+  }
+
+  function draw() {
+    ctx.save();
+    if (shake > 0) ctx.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
+    drawBackground();
+    drawCable();
+    drawPlatforms();
+    drawMechanisms();
+    drawPlayer();
+    drawSensor();
+    drawParticles();
+    ctx.restore();
+  }
+
+  function frame(time) {
+    const dt = lastTime ? time - lastTime : 16.667;
+    lastTime = time;
+    update(dt);
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  window.addEventListener("keydown", (event) => {
+    if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space"].includes(event.code)) event.preventDefault();
+    keys.add(event.code);
+    if (event.code === "Space" && player && player.grounded && running) player.vy = -10.5;
+    if (event.code === "KeyF") activateSensor();
+  });
+  window.addEventListener("keyup", (event) => keys.delete(event.code));
+  canvas.addEventListener("mousemove", (event) => {
+    const rect = canvas.getBoundingClientRect();
+    aim.x = (event.clientX - rect.left) * W / rect.width;
+    aim.y = (event.clientY - rect.top) * H / rect.height;
+  });
+  canvas.addEventListener("mousedown", activateSensor);
+  startButton.addEventListener("click", startGame);
+
+  resetWorld();
+  requestAnimationFrame(frame);
+})();
