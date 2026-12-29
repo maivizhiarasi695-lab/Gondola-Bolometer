@@ -31,24 +31,26 @@
   let mechanisms;
   let particles;
   let starterComplete = false;
+  const resetMechanismValues = [
+    { x: 365, y: 365, r: 18, mapped: false, active: true, state: "idle", resetState: "idle", linked: [1], shape: "sheave" },
+    { x: 613, y: 305, r: 18, mapped: false, active: false, state: "idle", resetState: "idle", linked: [2], shape: "bolometer" },
+    { x: 220, y: 235, r: 18, mapped: false, active: false, state: "idle", resetState: "idle", linked: [4], shape: "sheave" },
+    { x: 718, y: 125, r: 18, mapped: false, active: false, state: "idle", resetState: "idle", linked: [6], shape: "bolometer" }
+  ];
+  const resetPlatformValues = [
+    { x: 0, y: 446, w: 230, h: 94, shape: "conveyor", state: "idle", resetState: "idle", conveyor: 1, directionReset: 1 },
+    { x: 270, y: 390, w: 190, h: 24, shape: "conveyor", state: "idle", resetState: "idle", conveyor: 1, directionReset: 1 },
+    { x: 520, y: 330, w: 180, h: 24, shape: "conveyor", state: "idle", resetState: "idle", conveyor: -1, directionReset: -1 },
+    { x: 755, y: 398, w: 205, h: 142, shape: "conveyor", state: "idle", resetState: "idle", conveyor: 1, directionReset: 1 },
+    { x: 150, y: 260, w: 155, h: 22, shape: "conveyor", state: "idle", resetState: "idle", conveyor: -1, directionReset: -1 },
+    { x: 390, y: 205, w: 170, h: 22, shape: "conveyor", state: "idle", resetState: "idle", conveyor: 1, directionReset: 1 },
+    { x: 650, y: 150, w: 145, h: 22, shape: "conveyor", state: "idle", resetState: "idle", conveyor: -1, directionReset: -1 }
+  ];
 
   function resetWorld() {
     player = { x: 78, y: 406, w: 28, h: 38, vx: 0, vy: 0, grounded: false, facing: 1 };
-    platforms = [
-      { x: 0, y: 446, w: 230, h: 94, conveyor: 1 },
-      { x: 270, y: 390, w: 190, h: 24, conveyor: 1 },
-      { x: 520, y: 330, w: 180, h: 24, conveyor: -1 },
-      { x: 755, y: 398, w: 205, h: 142, conveyor: 1 },
-      { x: 150, y: 260, w: 155, h: 22, conveyor: -1 },
-      { x: 390, y: 205, w: 170, h: 22, conveyor: 1 },
-      { x: 650, y: 150, w: 145, h: 22, conveyor: -1 }
-    ];
-    mechanisms = [
-      { x: 365, y: 365, r: 18, mapped: false, active: true, linked: [1] },
-      { x: 613, y: 305, r: 18, mapped: false, active: false, linked: [2] },
-      { x: 220, y: 235, r: 18, mapped: false, active: false, linked: [4] },
-      { x: 718, y: 125, r: 18, mapped: false, active: false, linked: [6] }
-    ];
+    platforms = resetPlatformValues.map((platform) => ({ ...platform }));
+    mechanisms = resetMechanismValues.map((mechanism) => ({ ...mechanism, linked: [...mechanism.linked] }));
     particles = [];
     activations = 0;
     mapped = 0;
@@ -57,6 +59,7 @@
     shake = 0;
     windPhase = 0;
     starterComplete = false;
+    aim = { x: 620, y: 220 };
     starterHint.classList.remove("hidden");
     updateHud();
   }
@@ -90,11 +93,49 @@
     overlay.classList.remove("hidden");
   }
 
+  function openingArrangement() {
+    return {
+      player: { x: 78, y: 406, w: 28, h: 38, vx: 0, vy: 0, grounded: false, facing: 1 },
+      platforms: resetPlatformValues.map((platform) => ({ ...platform })),
+      mechanisms: resetMechanismValues.map((mechanism) => ({ ...mechanism, linked: [...mechanism.linked] })),
+      activations: 0,
+      mapped: 0,
+      starterComplete: false,
+      aim: { x: 620, y: 220 }
+    };
+  }
+
+  function arrangementMatchesOpening() {
+    const expected = openingArrangement();
+    return (
+      player.x === expected.player.x &&
+      player.y === expected.player.y &&
+      activations === expected.activations &&
+      mapped === expected.mapped &&
+      starterComplete === expected.starterComplete &&
+      platforms.every((platform, index) => platform.conveyor === expected.platforms[index].conveyor) &&
+      mechanisms.every((mechanism, index) =>
+        mechanism.x === expected.mechanisms[index].x &&
+        mechanism.y === expected.mechanisms[index].y &&
+        mechanism.mapped === expected.mechanisms[index].mapped &&
+        mechanism.active === expected.mechanisms[index].active
+      )
+    );
+  }
+
+  window.G1314 = { openingArrangement, arrangementMatchesOpening };
+
   function reverseAdjacentConveyors(index) {
     const target = mechanisms[index];
     target.linked.forEach((platformIndex) => {
       platforms[platformIndex].conveyor *= -1;
     });
+  }
+
+  function mechanismState(mechanism) {
+    if (mechanism.mapped) return "completed";
+    const selected = Math.hypot(aim.x - mechanism.x, aim.y - mechanism.y) <= mechanism.r + 12;
+    return selected && mechanism.active ? "selected" : "idle";
   }
 
   function activateSensor() {
@@ -126,6 +167,7 @@
       const mechanism = mechanisms[hit];
       if (!mechanism.mapped) {
         mechanism.mapped = true;
+        mechanism.state = "completed";
         mapped += 1;
         if (!starterComplete) {
           starterComplete = true;
@@ -295,10 +337,12 @@
     mechanisms.forEach((mechanism) => {
       ctx.save();
       ctx.translate(mechanism.x, mechanism.y);
-      const usable = mechanism.active && !mechanism.mapped;
+      const state = mechanismState(mechanism);
+      mechanism.state = state;
+      const usable = mechanism.active;
       ctx.globalAlpha = mechanism.active ? 1 : .28;
-      ctx.strokeStyle = mechanism.mapped ? "#70f4ff" : usable ? "#cfffff" : "#8a5d45";
-      ctx.fillStyle = mechanism.mapped ? "#1b5d67" : usable ? "#153d47" : "#282126";
+      ctx.strokeStyle = state === "completed" ? "#70f4ff" : state === "selected" ? "#ffffff" : usable ? "#cfffff" : "#8a5d45";
+      ctx.fillStyle = state === "completed" ? "#1b5d67" : state === "selected" ? "#28586a" : usable ? "#153d47" : "#282126";
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.arc(0, 0, mechanism.r, 0, Math.PI * 2);
@@ -309,7 +353,14 @@
       ctx.stroke();
       ctx.fillStyle = mechanism.mapped ? "#70f4ff" : "#ffb347";
       ctx.fillRect(-3, -3, 6, 6);
-      if (usable) {
+      if (state === "selected") {
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, 31, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (state === "idle" && usable) {
         ctx.strokeStyle = "rgba(112,244,255,.28)";
         ctx.lineWidth = 2;
         ctx.beginPath();
