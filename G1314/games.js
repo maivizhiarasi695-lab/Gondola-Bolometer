@@ -16,6 +16,7 @@
   const H = 540;
   const gravity = 0.55;
   const keys = new Set();
+  const sensorGridSize = 48;
   let running = false;
   let completed = false;
   let activations = 0;
@@ -190,6 +191,18 @@
     if (mapped === mechanisms.length) {
       setTimeout(finishGame, 650);
     }
+  }
+
+  function moveSensorAim(direction) {
+    const offsets = {
+      ArrowLeft: [-sensorGridSize, 0],
+      ArrowRight: [sensorGridSize, 0],
+      ArrowUp: [0, -sensorGridSize],
+      ArrowDown: [0, sensorGridSize]
+    };
+    const [dx, dy] = offsets[direction];
+    aim.x = Math.max(0, Math.min(W, aim.x + dx));
+    aim.y = Math.max(0, Math.min(H, aim.y + dy));
   }
 
   function update(dt) {
@@ -438,13 +451,18 @@
     if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space"].includes(event.code)) event.preventDefault();
     keys.add(event.code);
     if (event.code === "Space" && player && player.grounded && running) player.vy = -10.5;
-    if (event.code === "KeyF") activateSensor();
+    if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.code) && running) moveSensorAim(event.code);
+    if (event.code === "KeyF" && !event.repeat) activateSensor();
   });
   window.addEventListener("keyup", (event) => keys.delete(event.code));
+  window.addEventListener("blur", () => keys.clear());
   canvas.addEventListener("pointermove", (event) => {
     aim = pointerToCanvas(event);
   });
-  canvas.addEventListener("mousedown", activateSensor);
+  canvas.addEventListener("pointerdown", (event) => {
+    aim = pointerToCanvas(event);
+    activateSensor();
+  });
   startButton.addEventListener("click", startGame);
 
   resetWorld();
