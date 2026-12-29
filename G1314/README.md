@@ -99,3 +99,23 @@ Verified via automated Node VM simulation against `G1314/games.js` (`verify_goal
 4. **Near win B (`3 / 4` sources, `36s` limit)**: `TIMING WINDOW CLOSED` explicitly reports `36s limit` and `RIGHT (795, 320)` unmapped; extra clicks leave `resultsShownCount === 1`.
 5. **Valid clear (both stages)**: 5-step route with spam clicks during the `650ms` delay produces `FINAL VICTORY · BOTH STAGES CLEARED`, all 7 mandatory conditions `PASS`, `activations === 5`, `resultsShownCount === 1`; post-victory clicks/time still leave `resultsShownCount === 1`.
 6. **Retry after victory**: `RUN LEVEL 2 AGAIN` restores Level 2 opening state (`arrangementMatchesOpening(2) === true`, `resultsShownCount === 0`, checklist hidden, `level1Cleared === true`) and replays cleanly to a single result.
+
+## Motion Feedback & Accessibility
+
+- **Sensor grid sweep**: visual reticle (`sensorVisualAim`) eases smoothly toward logical `aim` and highlights the snapped `48px` grid cell, while hit detection and marker placement always read logical `aim` directly.
+- **Distance-based heat reading**: live `#heatReading` and `#heatMeterFill` fall monotonically with distance (`100` at source center → `0` at `420px+`), paired with a radiant falloff ring around the reticle.
+- **Aligned circular collision & per-marker verification**: `isPointInMechanism()` aligns selection, hit detection, and `verified` marker checks to the exact drawn `r = 18` circle. Every placed marker stays visible and individually verified (`verified`, `blocked`, `wrongLane`, `distance`, tether to matched source).
+- **Cable sheave bolometer motion & distinct cues**:
+  - Rotating spokes (`sheave`) and aperture vanes (`bolometer`) spin up sharply on verified hits (`spinVelocity`), emit an expanding mint/cyan **success outline**, beam pulse, and `#heatPanel[data-state="success"]`.
+  - Invalid actions (miss, wrong lane, already mapped, or jammed during surge) trigger a distinct horizontal-jitter coral/amber dashed X cue (`invalidCue`), dashed invalid ring, beam pulse, and `#heatPanel[data-state="invalid"]` without spinning the sheave.
+- **Reduced motion (`prefers-reduced-motion: reduce`)**: snaps `sensorVisualAim` immediately to `aim`, halts ambient/impulse rotation, suppresses camera shake, invalid-cue jitter, cable sway, conveyor scrolling, and CSS pulse/transition animations (via `matchMedia` and `@media (prefers-reduced-motion: reduce)`).
+
+### Motion Feedback Verification
+
+Verified via automated Node VM simulation (`verify_motion.mjs`, plus `verify_goal.mjs` and `verify_tuning.mjs` regressions, 2026-12-29):
+
+1. Animated grid sweep eases `visualAim` toward `aim` and highlights snapped `48px` cell `(96, 96)`.
+2. Heat reading falls monotonically with distance: `100` (`0px`) → `88` (`50px`) → `64` (`150px`) → `29` (`300px`) → `0` (`460px`).
+3. Aligned circular collision: old square corner `(365+17, 365+17)` (`dist = 24.04 > 18`) misses with invalid cue and `spinVelocity === 0`; inner point `(365+12, 365+12)` (`dist = 16.97 <= 18`) hits with `spinVelocity > 0.4`, expanding success ring, beam pulse, and rotating sheave angle.
+4. Multiple placed markers retained and verified individually across Level 1 (miss + hit) and Level 2 (verified + `wrongLane`).
+5. Reduced motion snaps `visualAim` immediately, keeps `spinVelocity === 0` and `angle === 0` after activation, and supports live runtime toggling back to normal motion.

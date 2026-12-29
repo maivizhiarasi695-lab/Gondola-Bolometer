@@ -18,7 +18,9 @@
   const hazardCue = document.getElementById("hazardCue");
   const hazardCountdown = document.getElementById("hazardCountdown");
   const hazardFill = document.getElementById("hazardFill");
+  const heatPanel = document.getElementById("heatPanel");
   const heatReading = document.getElementById("heatReading");
+  const heatMeterFill = document.getElementById("heatMeterFill");
   const elapsedTime = document.getElementById("elapsedTime");
   const progressFill = document.getElementById("progressFill");
 
@@ -27,12 +29,29 @@
   const gravity = 0.55;
   const keys = new Set();
   const sensorGridSize = 48;
+  const motionQuery = typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-reduced-motion: reduce)")
+    : null;
+  let reducedMotion = Boolean(motionQuery && motionQuery.matches);
+  if (motionQuery && typeof motionQuery.addEventListener === "function") {
+    motionQuery.addEventListener("change", (event) => {
+      reducedMotion = Boolean(event.matches);
+      if (reducedMotion) {
+        shake = 0;
+        if (sensorVisualAim && aim) {
+          sensorVisualAim.x = aim.x;
+          sensorVisualAim.y = aim.y;
+        }
+      }
+    });
+  }
   let running = false;
   let completed = false;
   let activations = 0;
   let mapped = 0;
   let lastTime = 0;
   let aim = { x: 620, y: 220 };
+  let sensorVisualAim = { x: 620, y: 220 };
   let sensorFlash = 0;
   let windPhase = 0;
   let wind = 0;
@@ -43,7 +62,13 @@
   let particles;
   let starterComplete = false;
   let heatLevel = 0;
+  let nearestHeatDistance = Infinity;
+  let heatPanelTimer = 0;
   let marker = null;
+  let markers = [];
+  let feedbackRings = [];
+  let beamPulse = null;
+  let invalidCue = null;
   let activationInputHeld = false;
   let elapsedSeconds = 0;
   let elapsedAccumulator = 0;
@@ -289,8 +314,17 @@
     currentLevel = cfg.id;
     player = { x: 78, y: 406, w: 28, h: 38, vx: 0, vy: 0, grounded: false, facing: 1 };
     platforms = cfg.platforms.map((platform) => ({ ...platform }));
-    mechanisms = cfg.mechanisms.map((mechanism) => ({ ...mechanism, linked: [...mechanism.linked] }));
+    mechanisms = cfg.mechanisms.map((mechanism) => ({
+      ...mechanism,
+      linked: [...mechanism.linked],
+      angle: 0,
+      spinVelocity: 0
+    }));
     particles = [];
+    markers = [];
+    feedbackRings = [];
+    beamPulse = null;
+    invalidCue = null;
     activations = 0;
     mapped = 0;
     completed = false;
@@ -316,6 +350,8 @@
     toast = null;
     starterComplete = cfg.splitLanes;
     heatLevel = 0;
+    nearestHeatDistance = Infinity;
+    heatPanelTimer = 0;
     marker = null;
     activationInputHeld = false;
     elapsedSeconds = 0;
@@ -324,8 +360,14 @@
     level2LaneLock = false;
     hazard = createOpeningHazard(currentLevel);
     heatReading.textContent = "HEAT --";
+    if (heatPanel) heatPanel.dataset.state = "idle";
+    if (heatMeterFill) {
+      heatMeterFill.style.width = "0%";
+      heatMeterFill.style.background = "#70f4ff";
+    }
     windValue.textContent = "CALM";
     aim = { x: 620, y: 220 };
+    sensorVisualAim = { x: 620, y: 220 };
     if (cfg.splitLanes) {
       starterHint.classList.add("hidden");
     } else {
@@ -696,7 +738,26 @@
       resultsShownCount
     }),
     getHeatLevel: () => heatLevel,
+    getHeatDistance: () => nearestHeatDistance,
     getMarker: () => marker ? { ...marker } : null,
+    getMarkers: () => markers.map((entry) => ({ ...entry })),
+    isReducedMotion: () => reducedMotion,
+    getMotionState: () => ({
+      reducedMotion,
+      aim: { ...aim },
+      visualAim: { ...sensorVisualAim },
+      gridCell: {
+        x: Math.floor(aim.x / sensorGridSize) * sensorGridSize,
+        y: Math.floor(aim.y / sensorGridSize) * sensorGridSize,
+        size: sensorGridSize
+      },
+      feedbackRingCount: feedbackRings.length,
+      hasInvalidCue: Boolean(invalidCue),
+      hasBeamPulse: Boolean(beamPulse),
+      mechanisms: mechanisms.map(({ x, y, r, angle, spinVelocity, state, mapped: isMapped }) => ({
+        x, y, r, angle, spinVelocity, state, mapped: isMapped
+      }))
+    }),
     getHud: hudSnapshot,
     getWorld: () => ({
       player: { ...player },
@@ -733,9 +794,13 @@
     });
   }
 
+  function isPointInMechanism(x, y, mechanism) {
+    return Math.hypot(x - mechanism.x, y - mechanism.y) <= mechanism.r;
+  }
+
   function mechanismState(mechanism) {
     if (mechanism.mapped) return "completed";
-    const selected = Math.hypot(aim.x - mechanism.x, aim.y - mechanism.y) <= mechanism.r + 12;
+    const selected = isPointInMechanism(aim.x, aim.y, mechanism);
     return selected && mechanism.active ? "selected" : "idle";
   }
 
@@ -745,10 +810,24 @@
     return Math.min(...available.map((mechanism) => Math.hypot(aim.x - mechanism.x, aim.y - mechanism.y)));
   }
 
+  function setHeatPanelState(state, duration = 0.55) {
+    if (heatPanel) heatPanel.dataset.state = state;
+    heatPanelTimer = state === "idle" ? 0 : duration;
+  }
+
   function updateHeatReading() {
     const distance = nearestSourceDistance();
+    nearestHeatDistance = distance;
     heatLevel = distance === Infinity ? 0 : Math.max(0, Math.round(100 * (1 - distance / 420)));
     heatReading.textContent = `HEAT ${String(heatLevel).padStart(3, "0")}°`;
+    if (heatMeterFill) {
+      heatMeterFill.style.width = `${heatLevel}%`;
+      heatMeterFill.style.background = heatLevel >= 85
+        ? "#4ef2c3"
+        : heatLevel >= 45
+          ? "#ffb347"
+          : "#70f4ff";
+    }
   }
 
   function placeMarker() {
@@ -757,19 +836,63 @@
       .sort((a, b) => Math.hypot(aim.x - a.x, aim.y - a.y) - Math.hypot(aim.x - b.x, aim.y - b.y))[0];
     if (!nearest) return false;
     const distance = Math.hypot(aim.x - nearest.x, aim.y - nearest.y);
-    marker = { x: aim.x, y: aim.y, sourceX: nearest.x, sourceY: nearest.y, verified: distance <= nearest.r + 8 };
-    return marker.verified;
+    const placed = {
+      x: aim.x,
+      y: aim.y,
+      sourceX: nearest.x,
+      sourceY: nearest.y,
+      distance,
+      verified: isPointInMechanism(aim.x, aim.y, nearest),
+      blocked: false,
+      wrongLane: false,
+      age: 0
+    };
+    marker = placed;
+    markers.push(placed);
+    return placed.verified;
   }
 
   function mechanismHitBySensor() {
     const hit = mechanisms.findIndex((mechanism) =>
-      mechanism.active &&
-      aim.x >= mechanism.x - mechanism.r &&
-      aim.x <= mechanism.x + mechanism.r &&
-      aim.y >= mechanism.y - mechanism.r &&
-      aim.y <= mechanism.y + mechanism.r
+      mechanism.active && isPointInMechanism(aim.x, aim.y, mechanism)
     );
     return hit === -1 ? null : hit;
+  }
+
+  function triggerSuccessCue(mechanism) {
+    mechanism.spinVelocity = reducedMotion ? 0 : 0.52;
+    feedbackRings.push({
+      x: mechanism.x,
+      y: mechanism.y,
+      r: mechanism.r,
+      maxR: mechanism.r + 32,
+      life: 0.65,
+      maxLife: 0.65,
+      kind: "success"
+    });
+    beamPulse = { progress: 0, kind: "success", tx: mechanism.x, ty: mechanism.y };
+    setHeatPanelState("success", 0.55);
+  }
+
+  function triggerInvalidCue(kind, x = aim.x, y = aim.y) {
+    invalidCue = {
+      x,
+      y,
+      kind,
+      life: 0.55,
+      maxLife: 0.55
+    };
+    feedbackRings.push({
+      x,
+      y,
+      r: 8,
+      maxR: 30,
+      life: 0.45,
+      maxLife: 0.45,
+      kind: "invalid"
+    });
+    beamPulse = { progress: 0, kind: "invalid", tx: x, ty: y };
+    setHeatPanelState("invalid", 0.5);
   }
 
   function level2TargetRule(mechanism) {
@@ -812,7 +935,7 @@
 
     activations += 1;
     sensorFlash = 12;
-    shake = 4;
+    shake = reducedMotion ? 0 : 4;
 
     if (hazardBlocked) {
       hazard.blockedAttempts += 1;
@@ -823,8 +946,9 @@
         marker.blocked = true;
       }
       sensorFlash = 18;
-      shake = 8;
-      spawnBurst(aim.x, aim.y, 16, "#ff5b4d");
+      shake = reducedMotion ? 0 : 8;
+      triggerInvalidCue("blocked", aim.x, aim.y);
+      spawnBurst(aim.x, aim.y, reducedMotion ? 6 : 16, "#ff5b4d");
       showToast("JAMMED! WAIT FOR RECOVERY", "#ff5b4d", 1.25);
     } else if (hit !== null) {
       const mechanism = mechanisms[hit];
@@ -833,6 +957,10 @@
         if (marker) {
           marker.verified = true;
           marker.blocked = false;
+          marker.wrongLane = false;
+          marker.sourceX = mechanism.x;
+          marker.sourceY = mechanism.y;
+          marker.distance = Math.hypot(marker.x - mechanism.x, marker.y - mechanism.y);
         }
         mechanism.mapped = true;
         mechanism.state = "completed";
@@ -846,7 +974,8 @@
             if (index > 0) item.active = true;
           });
         }
-        spawnBurst(mechanism.x, mechanism.y, 24, "#70f4ff");
+        triggerSuccessCue(mechanism);
+        spawnBurst(mechanism.x, mechanism.y, reducedMotion ? 8 : 24, "#4ef2c3");
         if (currentLevel === 2) {
           showToast(
             actionPhase === "recovery" ? "MAPPED IN RECOVERY WINDOW" : "HEAT SOURCE VERIFIED",
@@ -858,19 +987,25 @@
         if (marker) {
           marker.verified = false;
           marker.blocked = false;
+          marker.wrongLane = true;
         }
         hazard.lastActionPhase = actionPhase;
         hazard.lastActionResult = "wrong-lane";
         sensorFlash = 16;
-        shake = 6;
+        shake = reducedMotion ? 0 : 6;
+        triggerInvalidCue("wrong-lane", aim.x, aim.y);
         showToast(`WRONG LANE · USE ${level2Lane.toUpperCase()}`, "#ffb347", 1.25);
       } else {
+        if (marker) marker.verified = false;
         hazard.lastActionPhase = actionPhase;
         hazard.lastActionResult = "already-mapped";
+        triggerInvalidCue("already-mapped", aim.x, aim.y);
       }
     } else {
+      if (marker) marker.verified = false;
       hazard.lastActionPhase = actionPhase;
       hazard.lastActionResult = "miss";
+      triggerInvalidCue("miss", aim.x, aim.y);
     }
 
     const cfg = getConfig();
@@ -878,7 +1013,7 @@
       reverseAdjacentConveyors((activations / cfg.reverseEvery - 1) % mechanisms.length);
       reversalCount += 1;
       if (cfg.splitLanes) switchLevel2Lane();
-      shake = 10;
+      shake = reducedMotion ? 0 : 10;
       const reversalNote = cfg.splitLanes && level2Lane
         ? `CONVEYORS REVERSED · LANE: ${level2Lane.toUpperCase()}`
         : "CONVEYORS REVERSED";
@@ -955,12 +1090,54 @@
       updateHazardBanner();
     }
     updateHeatReading();
+    if (reducedMotion) {
+      sensorVisualAim.x = aim.x;
+      sensorVisualAim.y = aim.y;
+    } else {
+      const ease = 1 - Math.exp(-0.28 * step);
+      sensorVisualAim.x += (aim.x - sensorVisualAim.x) * ease;
+      sensorVisualAim.y += (aim.y - sensorVisualAim.y) * ease;
+    }
     windPhase += 0.018 * step * hazard.windMultiplier;
     wind = Math.sin(windPhase) * cfg.windAmplitude * hazard.windMultiplier;
     windValue.textContent = hazard.phase === "active"
       ? "GUST"
       : Math.abs(wind) > .28 ? "SWAY" : "CALM";
-    conveyorScroll += 0.72 * hazard.conveyorMultiplier * step;
+    if (!reducedMotion) {
+      conveyorScroll += 0.72 * hazard.conveyorMultiplier * step;
+    }
+    mechanisms.forEach((mechanism) => {
+      if (reducedMotion) {
+        mechanism.spinVelocity = 0;
+        return;
+      }
+      const ambientRate = mechanism.mapped ? 0.032 : mechanism.active ? 0.016 : 0.004;
+      mechanism.angle += (ambientRate + mechanism.spinVelocity) * step;
+      mechanism.spinVelocity *= Math.pow(0.91, step);
+      if (mechanism.spinVelocity < 0.002) mechanism.spinVelocity = 0;
+    });
+    markers.forEach((entry) => {
+      entry.age += dtSeconds;
+    });
+    feedbackRings = feedbackRings.filter((ring) => {
+      ring.life -= dtSeconds;
+      return ring.life > 0;
+    });
+    if (beamPulse) {
+      beamPulse.progress += dtSeconds * (reducedMotion ? 5 : 3.2);
+      if (beamPulse.progress >= 1) beamPulse = null;
+    }
+    if (invalidCue) {
+      invalidCue.life -= dtSeconds;
+      if (invalidCue.life <= 0) invalidCue = null;
+    }
+    if (heatPanelTimer > 0) {
+      heatPanelTimer -= dtSeconds;
+      if (heatPanelTimer <= 0 && heatPanel) {
+        heatPanelTimer = 0;
+        heatPanel.dataset.state = "idle";
+      }
+    }
 
     const direction = (keys.has("ArrowRight") || keys.has("KeyD") ? 1 : 0) - (keys.has("ArrowLeft") || keys.has("KeyA") ? 1 : 0);
     player.vx = direction * 3.4;
@@ -1006,7 +1183,7 @@
       if (toast.life <= 0) toast = null;
     }
     sensorFlash = Math.max(0, sensorFlash - step);
-    shake = Math.max(0, shake - step);
+    shake = reducedMotion ? 0 : Math.max(0, shake - step);
   }
 
   function drawBackground() {
@@ -1061,7 +1238,7 @@
   }
 
   function drawCable() {
-    const sway = Math.sin(windPhase * 2) * 12;
+    const sway = reducedMotion ? 0 : Math.sin(windPhase * 2) * 12;
     ctx.strokeStyle = "#526a74";
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -1228,30 +1405,75 @@
       mechanism.state = state;
       const usable = mechanism.active;
       ctx.globalAlpha = mechanism.active ? 1 : .28;
-      ctx.strokeStyle = state === "completed" ? "#70f4ff" : state === "selected" ? "#ffffff" : usable ? "#cfffff" : "#8a5d45";
-      ctx.fillStyle = state === "completed" ? "#1b5d67" : state === "selected" ? "#28586a" : usable ? "#153d47" : "#282126";
+
+      // Exact circular collision outline
+      ctx.strokeStyle = state === "completed" ? "#4ef2c3" : state === "selected" ? "#ffffff" : usable ? "#cfffff" : "#8a5d45";
+      ctx.fillStyle = state === "completed" ? "#124e54" : state === "selected" ? "#28586a" : usable ? "#153d47" : "#282126";
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.arc(0, 0, mechanism.r, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+
+      // Rotating cable sheave / bolometer inner mechanism
+      ctx.save();
+      ctx.rotate(mechanism.angle || 0);
+      ctx.strokeStyle = state === "completed" ? "#70f4ff" : state === "selected" ? "#ffffff" : "rgba(207,255,255,.72)";
+      ctx.lineWidth = 2;
+      if (mechanism.shape === "sheave") {
+        for (let i = 0; i < 4; i += 1) {
+          const a = (i * Math.PI) / 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * 6, Math.sin(a) * 6);
+          ctx.lineTo(Math.cos(a) * (mechanism.r - 3), Math.sin(a) * (mechanism.r - 3));
+          ctx.stroke();
+        }
+      } else {
+        for (let i = 0; i < 4; i += 1) {
+          const a = (i * Math.PI) / 2 + Math.PI / 4;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * 8, Math.sin(a) * 8);
+          ctx.lineTo(Math.cos(a) * (mechanism.r - 3), Math.sin(a) * (mechanism.r - 3));
+          ctx.stroke();
+        }
+      }
       ctx.beginPath();
       ctx.arc(0, 0, 7, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.fillStyle = mechanism.mapped ? "#70f4ff" : "#ffb347";
+      ctx.restore();
+
+      // Thermal core
+      ctx.fillStyle = mechanism.mapped ? "#4ef2c3" : "#ffb347";
       ctx.fillRect(-3, -3, 6, 6);
-      if (state === "selected") {
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 3;
+
+      // Clear double success outline once verified
+      if (state === "completed") {
+        ctx.strokeStyle = "#4ef2c3";
+        ctx.lineWidth = 2.5;
         ctx.beginPath();
-        ctx.arc(0, 0, 31, 0, Math.PI * 2);
+        ctx.arc(0, 0, mechanism.r + 6, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = "rgba(112,244,255,.55)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, mechanism.r + 11, 0, Math.PI * 2);
         ctx.stroke();
       }
+      if (state === "selected") {
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.arc(0, 0, mechanism.r + 7, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
       if (state === "idle" && usable) {
+        const pulseRadius = reducedMotion ? 0 : Math.sin(windPhase * 4) * 3;
         ctx.strokeStyle = "rgba(112,244,255,.28)";
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(0, 0, 27 + Math.sin(windPhase * 4) * 3, 0, Math.PI * 2);
+        ctx.arc(0, 0, 27 + pulseRadius, 0, Math.PI * 2);
         ctx.stroke();
         ctx.fillStyle = "rgba(112,244,255,.08)";
         ctx.beginPath();
@@ -1277,30 +1499,158 @@
   function drawSensor() {
     const sx = player.x + player.w / 2;
     const sy = player.y + player.h / 2;
+    const vx = sensorVisualAim.x;
+    const vy = sensorVisualAim.y;
     const jammed = currentLevel === 2 && hazard.phase === "active";
+    const heatNorm = heatLevel / 100;
     ctx.save();
+
+    // Active snapped grid cell sweep highlight
+    const cellX = Math.floor(aim.x / sensorGridSize) * sensorGridSize;
+    const cellY = Math.floor(aim.y / sensorGridSize) * sensorGridSize;
+    ctx.fillStyle = jammed
+      ? "rgba(255, 91, 77, 0.08)"
+      : `rgba(112, 244, 255, ${0.04 + heatNorm * 0.07})`;
+    ctx.fillRect(cellX, cellY, sensorGridSize, sensorGridSize);
+    ctx.strokeStyle = jammed
+      ? "rgba(255, 91, 77, 0.35)"
+      : `rgba(112, 244, 255, ${0.18 + heatNorm * 0.28})`;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cellX, cellY, sensorGridSize, sensorGridSize);
+
+    // Radiant heat falloff ring around visual aim
+    if (heatLevel > 0) {
+      const ringRadius = 12 + heatNorm * 24;
+      ctx.strokeStyle = heatLevel >= 85
+        ? `rgba(78, 242, 195, ${0.35 + heatNorm * 0.45})`
+        : heatLevel >= 45
+          ? `rgba(255, 179, 71, ${0.25 + heatNorm * 0.4})`
+          : `rgba(112, 244, 255, ${0.16 + heatNorm * 0.28})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(vx, vy, ringRadius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Sensor sweep beam
     ctx.strokeStyle = sensorFlash > 0 ? "#ffffff" : jammed ? "rgba(255,91,77,.78)" : "rgba(112,244,255,.72)";
-    ctx.lineWidth = sensorFlash > 0 ? 3 : 1;
+    ctx.lineWidth = sensorFlash > 0 ? 3 : 1.5;
     ctx.setLineDash(sensorFlash > 0 ? [] : jammed ? [3, 6] : [7, 7]);
     ctx.beginPath();
     ctx.moveTo(sx, sy);
-    ctx.lineTo(aim.x, aim.y);
+    ctx.lineTo(vx, vy);
     ctx.stroke();
     ctx.setLineDash([]);
+
+    // Traveling sweep pulse along the beam on activation
+    if (beamPulse) {
+      const px = sx + (beamPulse.tx - sx) * beamPulse.progress;
+      const py = sy + (beamPulse.ty - sy) * beamPulse.progress;
+      ctx.fillStyle = beamPulse.kind === "success" ? "#4ef2c3" : "#ff5b4d";
+      ctx.beginPath();
+      ctx.arc(px, py, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Visual reticle dot
     ctx.fillStyle = jammed ? "#ff5b4d" : "#70f4ff";
     ctx.beginPath();
-    ctx.arc(aim.x, aim.y, sensorFlash > 0 ? 7 : 4, 0, Math.PI * 2);
+    ctx.arc(vx, vy, sensorFlash > 0 ? 7 : 4, 0, Math.PI * 2);
     ctx.fill();
     if (jammed) {
       ctx.strokeStyle = "#ff5b4d";
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(aim.x - 10, aim.y - 10);
-      ctx.lineTo(aim.x + 10, aim.y + 10);
-      ctx.moveTo(aim.x + 10, aim.y - 10);
-      ctx.lineTo(aim.x - 10, aim.y + 10);
+      ctx.moveTo(vx - 10, vy - 10);
+      ctx.lineTo(vx + 10, vy + 10);
+      ctx.moveTo(vx + 10, vy - 10);
+      ctx.lineTo(vx - 10, vy + 10);
       ctx.stroke();
     }
+
+    // All placed markers verified against their source
+    markers.forEach((entry) => {
+      const markerColor = entry.verified
+        ? "#4ef2c3"
+        : entry.blocked
+          ? "#ff5b4d"
+          : entry.wrongLane
+            ? "#ffb347"
+            : "#ff6f61";
+      if (entry.verified) {
+        ctx.strokeStyle = "rgba(78, 242, 195, 0.32)";
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(entry.x, entry.y);
+        ctx.lineTo(entry.sourceX, entry.sourceY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.strokeStyle = markerColor;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      if (entry.verified) {
+        ctx.moveTo(entry.x - 6, entry.y);
+        ctx.lineTo(entry.x - 1, entry.y + 5);
+        ctx.lineTo(entry.x + 7, entry.y - 5);
+      } else {
+        ctx.moveTo(entry.x - 7, entry.y - 7);
+        ctx.lineTo(entry.x + 7, entry.y + 7);
+        ctx.moveTo(entry.x + 7, entry.y - 7);
+        ctx.lineTo(entry.x - 7, entry.y + 7);
+      }
+      ctx.stroke();
+      ctx.fillStyle = entry.verified
+        ? "rgba(78, 242, 195, 0.14)"
+        : entry.blocked
+          ? "rgba(255, 91, 77, 0.22)"
+          : "rgba(255, 111, 97, 0.14)";
+      ctx.beginPath();
+      ctx.arc(entry.x, entry.y, 12, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Expanding success rings / static feedback rings under reduced motion
+    feedbackRings.forEach((ring) => {
+      const progress = reducedMotion ? 0.5 : 1 - Math.max(0, ring.life / ring.maxLife);
+      const radius = ring.r + (ring.maxR - ring.r) * progress;
+      const alpha = reducedMotion ? 0.85 : Math.max(0, ring.life / ring.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = ring.kind === "success" ? "#4ef2c3" : "#ff5b4d";
+      ctx.lineWidth = ring.kind === "success" ? 3 : 2;
+      if (ring.kind === "invalid") ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    });
+
+    // Distinct invalid action cue (recoil shake when motion allowed)
+    if (invalidCue) {
+      const progress = 1 - Math.max(0, invalidCue.life / invalidCue.maxLife);
+      const jitter = reducedMotion ? 0 : Math.sin(progress * Math.PI * 6) * 5 * (1 - progress);
+      const cueColor = invalidCue.kind === "wrong-lane" ? "#ffb347" : "#ff5b4d";
+      ctx.save();
+      ctx.translate(jitter, 0);
+      ctx.strokeStyle = cueColor;
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(invalidCue.x, invalidCue.y, 20, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(invalidCue.x - 10, invalidCue.y - 10);
+      ctx.lineTo(invalidCue.x + 10, invalidCue.y + 10);
+      ctx.moveTo(invalidCue.x + 10, invalidCue.y - 10);
+      ctx.lineTo(invalidCue.x - 10, invalidCue.y + 10);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     if (currentLevel === 2) {
       const cfg = getConfig();
       ctx.fillStyle = level2Lane === "left" ? "#70f4ff" : level2Lane === "right" ? "#ffb347" : "#dceaf0";
@@ -1312,34 +1662,8 @@
         ctx.fillText("NEXT ACT: REVERSES CONVEYOR + SWITCHES LANE", 18, H - 36);
       }
     }
-    if (marker) {
-      const markerColor = marker.verified ? "#70f4ff" : marker.blocked ? "#ff5b4d" : "#ff6f61";
-      ctx.strokeStyle = markerColor;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      if (marker.blocked) {
-        ctx.moveTo(marker.x - 9, marker.y - 9);
-        ctx.lineTo(marker.x + 9, marker.y + 9);
-        ctx.moveTo(marker.x + 9, marker.y - 9);
-        ctx.lineTo(marker.x - 9, marker.y + 9);
-      } else {
-        ctx.moveTo(marker.x - 8, marker.y);
-        ctx.lineTo(marker.x + 8, marker.y);
-        ctx.moveTo(marker.x, marker.y - 8);
-        ctx.lineTo(marker.x, marker.y + 8);
-      }
-      ctx.stroke();
-      ctx.fillStyle = marker.verified
-        ? "rgba(112,244,255,.16)"
-        : marker.blocked
-          ? "rgba(255,91,77,.24)"
-          : "rgba(255,111,97,.16)";
-      ctx.beginPath();
-      ctx.arc(marker.x, marker.y, 14, 0, Math.PI * 2);
-      ctx.fill();
-    }
     if (toast) {
-      const alpha = Math.max(0, Math.min(1, toast.life / Math.min(0.4, toast.maxLife)));
+      const alpha = reducedMotion ? 1 : Math.max(0, Math.min(1, toast.life / Math.min(0.4, toast.maxLife)));
       ctx.globalAlpha = alpha;
       ctx.font = "800 13px Segoe UI";
       ctx.textAlign = "center";
@@ -1368,7 +1692,7 @@
 
   function draw() {
     ctx.save();
-    if (shake > 0) ctx.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
+    if (!reducedMotion && shake > 0) ctx.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
     drawBackground();
     drawSplitLaneOverlay();
     drawCable();
@@ -1408,6 +1732,7 @@
   });
   canvas.addEventListener("pointermove", (event) => {
     aim = pointerToCanvas(event);
+    if (running) updateHeatReading();
   });
   canvas.addEventListener("pointerdown", (event) => {
     aim = pointerToCanvas(event);

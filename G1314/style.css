@@ -210,18 +210,45 @@ canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
   to { box-shadow: 0 0 30px rgba(255, 91, 77, .85); }
 }
 
-.heat-reading {
+.heat-panel {
   position: absolute;
   right: 12px;
   bottom: 12px;
-  min-width: 112px;
-  padding: 8px 10px;
+  min-width: 124px;
+  padding: 7px 10px 6px;
   border-left: 3px solid #70f4ff;
-  background: rgba(5, 18, 24, .88);
+  background: rgba(5, 18, 24, .9);
+  box-shadow: 0 4px 16px #0008;
+  pointer-events: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.heat-panel[data-state="success"] {
+  border-left-color: #4ef2c3;
+  box-shadow: 0 0 14px rgba(78, 242, 195, .45);
+}
+.heat-panel[data-state="invalid"] {
+  border-left-color: #ff5b4d;
+  box-shadow: 0 0 14px rgba(255, 91, 77, .48);
+}
+.heat-reading {
   color: #70f4ff;
   font: 800 12px "Segoe UI", sans-serif;
   letter-spacing: .08em;
-  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+.heat-panel[data-state="success"] .heat-reading { color: #4ef2c3; }
+.heat-panel[data-state="invalid"] .heat-reading { color: #ff8b80; }
+.heat-meter-track {
+  height: 4px;
+  margin-top: 5px;
+  overflow: hidden;
+  background: rgba(112, 244, 255, .14);
+}
+.heat-meter-fill {
+  width: 0;
+  height: 100%;
+  background: #70f4ff;
+  transition: width 90ms linear, background 120ms ease;
 }
 
 .canvas-wrap:focus-within { outline: 2px solid var(--cyan); outline-offset: 3px; }
@@ -319,4 +346,18 @@ footer b { color: #fff; }
   .eyebrow { margin-bottom: 3px; }
   .panel { padding: 18px; }
   .panel p:not(.eyebrow) { margin: 9px 0 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hazard-banner[data-phase="warning"],
+  .hazard-banner[data-phase="active"] {
+    animation: none;
+  }
+  .hazard-banner,
+  .hazard-fill,
+  .progress-fill,
+  .heat-panel,
+  .heat-meter-fill {
+    transition: none;
+  }
 }
